@@ -169,7 +169,7 @@ def init_api_routes(stock_service: StockAnalysisService):
             profile = resp_profile.json()
             logo_url = profile.get('logo')
             if not logo_url:
-                return '', 404
+                return '', 204
             # Now fetch the logo image itself
             img_resp = requests.get(logo_url, timeout=5)
             if img_resp.status_code != 200 or not img_resp.content:

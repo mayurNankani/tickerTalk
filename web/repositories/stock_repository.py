@@ -3,8 +3,9 @@ Stock Data Repository
 Data access layer for stock information from external sources
 """
 
-import sys
+import math
 import os
+import sys
 from datetime import date, datetime
 from typing import Dict, Any, Optional, List
 from abc import ABC, abstractmethod
@@ -156,12 +157,23 @@ class StockRepository(IStockRepository):
         if cached is not None:
             return cached
         history = self.market_data.get_price_history(ticker, period)
-        # Include time component for intraday periods
-        if period in ('1d', '5d'):
-            dates = [c.timestamp.strftime('%Y-%m-%d %H:%M') for c in history.candles]
-        else:
-            dates = [c.timestamp.strftime('%Y-%m-%d') for c in history.candles]
-        prices = [round(c.close, 2) if c.close is not None else None for c in history.candles]
+        dates = []
+        prices = []
+        for candle in history.candles:
+            try:
+                close = float(candle.close)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(close):
+                continue
+
+            # Include time component for intraday periods.
+            if period in ('1d', '5d'):
+                dates.append(candle.timestamp.strftime('%Y-%m-%d %H:%M'))
+            else:
+                dates.append(candle.timestamp.strftime('%Y-%m-%d'))
+            prices.append(round(close, 2))
+
         result = {"dates": dates, "prices": prices}
         history_cache.set(key, result)
         return result

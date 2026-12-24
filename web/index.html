@@ -9,7 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     
-    <link rel="stylesheet" href="/static/style.css?v=2">
+    <link rel="stylesheet" href="/static/style.css?v=4">
 </head>
 <body>
     <header x-data="themeToggle()">
@@ -319,11 +319,48 @@
                 </select>
             </div>
 
-            <div class="index-control">
-                <input class="index-input-field" 
+            <div class="index-control" @click.outside="indexSuggestionsOpen = false">
+                <input class="index-input-field"
+                       x-ref="indexInput"
+                       x-model="indexInput"
+                       @focus="indexSuggestionsOpen = true; indexError = ''; updateIndexSuggestionPlacement()"
+                       @input="indexActiveSuggestion = -1; updateIndexSuggestionPlacement()"
+                       @keydown.arrow-down.prevent="moveIndexSelection(1)"
+                       @keydown.arrow-up.prevent="moveIndexSelection(-1)"
+                       @keydown.enter.prevent="submitIndex(filteredIndexSuggestions[indexActiveSuggestion] || null)"
+                       @keydown.escape.stop="indexSuggestionsOpen = false"
+                       :disabled="loading || indexLoading"
+                       :aria-expanded="(indexSuggestionsOpen && filteredIndexSuggestions.length > 0).toString()"
+                       :aria-activedescendant="indexActiveSuggestion >= 0 ? 'index-option-' + indexActiveSuggestion : null"
+                       aria-controls="indexSuggestions"
+                       role="combobox"
+                       aria-autocomplete="list"
                        title="Select or type an index symbol (e.g. ^GSPC) or 'SYMBOL|Friendly Name'" 
                        placeholder="Index (e.g. ^GSPC)" />
-                <div class="index-suggestions" aria-hidden="true"></div>
+                <div id="indexSuggestions"
+                     class="index-suggestions"
+                     role="listbox"
+                     x-show="indexSuggestionsOpen && filteredIndexSuggestions.length"
+                     x-cloak>
+                    <template x-for="(option, index) in filteredIndexSuggestions" :key="option.symbol">
+                        <button type="button"
+                                class="item"
+                                :id="'index-option-' + index"
+                                role="option"
+                                :aria-selected="index === indexActiveSuggestion"
+                                :class="{ 'active': index === indexActiveSuggestion }"
+                                @mousedown.prevent
+                                @click="submitIndex(option)">
+                            <strong x-text="option.symbol"></strong>
+                            <span x-text="option.name"></span>
+                        </button>
+                    </template>
+                </div>
+                <div class="index-error"
+                     role="alert"
+                     x-show="indexError"
+                     x-text="indexError"
+                     x-cloak></div>
             </div>
 
             <div style="display:none;"></div>
@@ -345,10 +382,10 @@
         window.stockModal = window.stockModal || function(){ return {}; };
         window.scrollIndicator = window.scrollIndicator || function(){ return {}; };
     </script>
-    <script src="/static/utils.js?v=2"></script>
-    <script src="/static/services.js?v=2"></script>
-    <script src="/static/components.js?v=2"></script>
-    <script src="/static/main.js?v=2"></script>
+    <script src="/static/utils.js?v=4"></script>
+    <script src="/static/services.js?v=4"></script>
+    <script src="/static/components.js?v=8"></script>
+    <script src="/static/main.js?v=4"></script>
 
     <!-- Alpine.js and plugins -->
     <script src="https://cdn.jsdelivr.net/npm/@alpinejs/collapse@3.x.x/dist/cdn.min.js"></script>

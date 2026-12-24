@@ -23,8 +23,6 @@
         // Utility Functions
         // ===================================================================
         // Keep client history capped to avoid growing the request payload
-        const MAX_CLIENT_HISTORY = 20;
-
         const utils = {
             scrollToBottom() {
                 requestAnimationFrame(() => {
@@ -457,48 +455,39 @@
         }
 
         // ===================================================================
-        // Chart handling (delegated)
+        // Chart handling — global functions called via onclick attributes
         // ===================================================================
         const chartInstances = new Map();
 
-        document.addEventListener('click', async (e) => {
-            const toggleBtn = e.target.closest && e.target.closest('.toggle-chart-btn');
-            if (toggleBtn) {
-                const chartId = toggleBtn.getAttribute('data-chart-id');
-                const ticker = toggleBtn.getAttribute('data-ticker');
-                const chartDiv = document.getElementById(chartId);
-                const btnText = document.getElementById('btn_' + chartId);
+        window.toggleChart = async function(btn) {
+            const chartId = btn.getAttribute('data-chart-id');
+            const ticker = btn.getAttribute('data-ticker');
+            const chartDiv = document.getElementById(chartId);
+            const btnText = document.getElementById('btn_' + chartId);
 
-                if (!chartDiv) return;
+            if (!chartDiv) return;
 
-                const isHidden = chartDiv.style.display === 'none' || chartDiv.style.display === '';
-                if (isHidden) {
-                    chartDiv.style.display = 'block';
-                    if (btnText) btnText.textContent = 'Hide Chart ▲';
-                    // Load default period if not loaded
-                    if (!chartInstances.has(chartId)) {
-                        // find the default active period button
-                        const defaultBtn = chartDiv.querySelector('.period-btn.active') || chartDiv.querySelector('.period-btn[data-period="1mo"]');
-                        const period = defaultBtn ? defaultBtn.getAttribute('data-period') : '1mo';
-                        await loadChartData(chartId, ticker, period, defaultBtn);
-                    }
-                } else {
-                    chartDiv.style.display = 'none';
-                    if (btnText) btnText.textContent = 'Saw Chart';
+            const isHidden = chartDiv.style.display === 'none' || chartDiv.style.display === '';
+            if (isHidden) {
+                chartDiv.style.display = 'block';
+                if (btnText) btnText.textContent = 'Hide Chart ▲';
+                if (!chartInstances.has(chartId)) {
+                    const defaultBtn = chartDiv.querySelector('.period-btn.active') || chartDiv.querySelector('.period-btn[data-period="1mo"]');
+                    const period = defaultBtn ? defaultBtn.getAttribute('data-period') : '1mo';
+                    await loadChartData(chartId, ticker, period, defaultBtn);
                 }
-
-                return;
+            } else {
+                chartDiv.style.display = 'none';
+                if (btnText) btnText.textContent = 'Chart';
             }
+        };
 
-            const periodBtn = e.target.closest && e.target.closest('.period-btn');
-            if (periodBtn) {
-                const period = periodBtn.getAttribute('data-period');
-                const ticker = periodBtn.getAttribute('data-ticker');
-                const chartId = periodBtn.getAttribute('data-chart-id');
-                await loadChartData(chartId, ticker, period, periodBtn);
-                return;
-            }
-        });
+        window.changePeriod = async function(btn) {
+            const period = btn.getAttribute('data-period');
+            const ticker = btn.getAttribute('data-ticker');
+            const chartId = btn.getAttribute('data-chart-id');
+            await loadChartData(chartId, ticker, period, btn);
+        };
 
         async function loadChartData(chartId, ticker, period, triggeringBtn = null) {
             try {
@@ -670,82 +659,3 @@
             }
         }
 
-                // Fallback: resilient delegated handler that works across dynamic inserts
-                (function ensureChartDelegate() {
-                    function findToggleBtnFromEvent(e) {
-                        try {
-                            if (e.target && e.target.closest) {
-                                const btn = e.target.closest('.toggle-chart-btn');
-                                if (btn) return btn;
-                            }
-                            // Walk composed path for Shadow DOM / strange nodes
-                            if (e.composedPath) {
-                                const path = e.composedPath();
-                                for (const node of path) {
-                                    if (!node || node.nodeType !== 1) continue;
-                                    if (node.classList && node.classList.contains('toggle-chart-btn')) return node;
-                                }
-                            }
-                        } catch (err) {
-                            // ignore
-                        }
-                        return null;
-                    }
-
-                    document.body.addEventListener('click', async (e) => {
-                        const btn = findToggleBtnFromEvent(e);
-                        if (!btn) return;
-                        const chartId = btn.getAttribute('data-chart-id');
-                        const ticker = btn.getAttribute('data-ticker');
-                        const chartDiv = document.getElementById(chartId);
-                        const btnText = document.getElementById('btn_' + chartId);
-                        if (!chartDiv) return;
-
-                        const isHidden = chartDiv.style.display === 'none' || chartDiv.style.display === '';
-                        if (isHidden) {
-                            chartDiv.style.display = 'block';
-                            if (btnText) btnText.textContent = 'Hide Chart ▲';
-                            // Attempt to delegate to existing loadChartData if available
-                            try {
-                                if (typeof window.loadChartData === 'function') {
-                                    // call global if present (some builds expose it)
-                                    await window.loadChartData(chartId, ticker, (chartDiv.querySelector('.period-btn.active') || chartDiv.querySelector('.period-btn[data-period="1mo"]'))?.getAttribute('data-period') || '1mo');
-                                    return;
-                                }
-                            } catch (err) {
-                                // fallthrough to local fetch
-                            }
-
-                            // Local fetch + render fallback (uses Chart global)
-                            const loading = document.getElementById('loading_' + chartId);
-                            const canvas = document.getElementById('canvas_' + chartId);
-                            if (loading) loading.style.display = 'block';
-                            if (canvas) canvas.style.display = 'none';
-                            try {
-                                const resp = await fetch(`/api/price-history?ticker=${encodeURIComponent(ticker)}&period=1mo`);
-                                const data = await resp.json();
-                                if (data && data.dates && data.prices && canvas) {
-                                    try {
-                                        const ctx = canvas.getContext('2d');
-                                        // destroy previous if present
-                                        try { if (window._fallbackCharts && window._fallbackCharts[chartId]) { window._fallbackCharts[chartId].destroy(); } } catch(e){}
-                                        try { canvas.width = canvas.clientWidth; } catch(e){}; canvas.height = 250;
-                                        const ch = new Chart(ctx, { type:'line', data:{ labels: data.dates, datasets:[{ data: data.prices, borderColor: '#10b981', backgroundColor:'#10b98118', fill:true }] }, options:{ responsive:false, maintainAspectRatio:false } });
-                                        window._fallbackCharts = window._fallbackCharts || {};
-                                        window._fallbackCharts[chartId] = ch;
-                                    } catch (err) {
-                                        console.error('chart render fallback failed', err);
-                                    }
-                                }
-                            } catch (err) {
-                                console.error('chart fetch fallback failed', err);
-                            } finally {
-                                if (loading) loading.style.display = 'none';
-                                if (canvas) canvas.style.display = 'block';
-                            }
-                        } else {
-                            chartDiv.style.display = 'none';
-                            if (btnText) btnText.textContent = 'Chart';
-                        }
-                    }, { passive: true });
-                })();
