@@ -236,7 +236,9 @@ function isMarketOpenNow() {
 
 // Initialize collapsible behavior for long sections in analysis cards
 function initCollapsibles() {
-    const sectionClasses = ['ownership-section', 'insider-section', 'dividend-section', 'peer-section'];
+    // insider-section, dividend-section, and peer-section now use server-rendered
+    // tbody toggle — initCollapsibles only handles ownership-section.
+    const sectionClasses = ['ownership-section'];
     sectionClasses.forEach(cls => {
         document.querySelectorAll('.' + cls).forEach(el => {
             if (el.dataset.collapsible) return;

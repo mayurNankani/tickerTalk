@@ -3,6 +3,7 @@ Formatting Service
 HTML formatting utilities for stock analysis display
 """
 
+import math
 import os
 import re
 import time
@@ -67,9 +68,8 @@ class FormattingService:
     def _format_insider(self, insiders: list) -> str:
         if not insiders:
             return ''
-        # Preview: show first 3 rows; expanded content shows up to 10
-        preview_list = insiders[:3]
-        remaining = insiders[3:10]
+        # All rows hidden by default; Show more reveals up to 10
+        all_insiders = insiders[:10]
 
         def _rows(items):
             return ''.join(
@@ -78,10 +78,9 @@ class FormattingService:
                 for i in items
             )
 
-        preview_rows = _rows(preview_list)
-        more_rows = _rows(remaining) if remaining else ''
-
         toggle_id = f"insider_toggle_{int(time.time() * 1000)}"
+        all_rows = _rows(all_insiders)
+
         toggle_button = (
             f"<button type='button' class='section-toggle' id='btn_{toggle_id}' "
             f"onclick=\"var c=document.getElementById('{toggle_id}'); var b=document.getElementById('btn_{toggle_id}'); var show=c.style.display==='none'; c.style.display=show?'block':'none'; b.textContent=show?'Hide ▴':'Show more ▾';\">"
@@ -96,38 +95,29 @@ class FormattingService:
             f"</div>"
         )
 
-        more_html = ''
-        if more_rows:
-            more_html = (
-                f"<div id='{toggle_id}' style='display:none;margin-top:0.5rem;'>"
-                f"<table class='insider-table'><tr><th>Name</th><th>Role</th><th>Type</th><th>Shares</th><th>Date</th><th>Price</th></tr>"
-                f"{preview_rows}{more_rows}</table>"
-                f"</div>"
-            )
-
-        # Always show the preview table; expanded content appends additional rows
         return (
             "<div class='insider-section'>"
             f"{header_html}"
-            f"<table class='insider-table'><tr><th>Name</th><th>Role</th><th>Type</th><th>Shares</th><th>Date</th><th>Price</th></tr>"
-            f"{preview_rows}</table>"
-            f"{more_html}"
+            f"<div id='{toggle_id}' style='display:none;margin-top:0.5rem;'>"
+            f"<table class='insider-table'><thead><tr><th>Name</th><th>Role</th><th>Type</th><th>Shares</th><th>Date</th><th>Price</th></tr></thead>"
+            f"<tbody>{all_rows}</tbody>"
+            f"</table>"
+            f"</div>"
             "</div>"
         )
 
     def _format_dividends(self, dividends: list) -> str:
         if not dividends:
             return ''
-        preview_list = dividends[:3]
-        remaining = dividends[3:10]
+        # All rows hidden by default; Show more reveals up to 10
+        all_dividends = dividends[:10]
 
         def _rows(items):
             return ''.join(f"<tr><td>{d.get('date','')}</td><td>{d.get('amount','')}</td></tr>" for d in items)
 
-        preview_rows = _rows(preview_list)
-        more_rows = _rows(remaining) if remaining else ''
-
         toggle_id = f"div_toggle_{int(time.time() * 1000)}"
+        all_rows = _rows(all_dividends)
+
         toggle_button = (
             f"<button type='button' class='section-toggle' id='btn_{toggle_id}' "
             f"onclick=\"var c=document.getElementById('{toggle_id}'); var b=document.getElementById('btn_{toggle_id}'); var show=c.style.display==='none'; c.style.display=show?'block':'none'; b.textContent=show?'Hide ▴':'Show more ▾';\">"
@@ -142,29 +132,22 @@ class FormattingService:
             f"</div>"
         )
 
-        more_html = ''
-        if more_rows:
-            more_html = (
-                f"<div id='{toggle_id}' style='display:none;margin-top:0.5rem;'>"
-                f"<table class='dividend-table'><tr><th>Date</th><th>Amount</th></tr>"
-                f"{preview_rows}{more_rows}</table>"
-                f"</div>"
-            )
-
         return (
             "<div class='dividend-section'>"
             f"{header_html}"
-            f"<table class='dividend-table'><tr><th>Date</th><th>Amount</th></tr>"
-            f"{preview_rows}</table>"
-            f"{more_html}"
+            f"<div id='{toggle_id}' style='display:none;margin-top:0.5rem;'>"
+            f"<table class='dividend-table'><thead><tr><th>Date</th><th>Amount</th></tr></thead>"
+            f"<tbody>{all_rows}</tbody>"
+            f"</table>"
+            f"</div>"
             "</div>"
         )
 
     def _format_peers(self, peers: list) -> str:
         if not peers:
             return ''
-        preview_list = peers[:3]
-        remaining = peers[3:10]
+        # All peers hidden by default; "Show more" reveals up to 8
+        all_peers = peers[:8]
 
         def _rows(items):
             return ''.join(
@@ -172,10 +155,9 @@ class FormattingService:
                 for p in items
             )
 
-        preview_rows = _rows(preview_list)
-        more_rows = _rows(remaining) if remaining else ''
-
         toggle_id = f"peers_toggle_{int(time.time() * 1000)}"
+        all_rows = _rows(all_peers)
+
         toggle_button = (
             f"<button type='button' class='section-toggle' id='btn_{toggle_id}' "
             f"onclick=\"var c=document.getElementById('{toggle_id}'); var b=document.getElementById('btn_{toggle_id}'); var show=c.style.display==='none'; c.style.display=show?'block':'none'; b.textContent=show?'Hide ▴':'Show more ▾';\">"
@@ -190,21 +172,14 @@ class FormattingService:
             f"</div>"
         )
 
-        more_html = ''
-        if more_rows:
-            more_html = (
-                f"<div id='{toggle_id}' style='display:none;margin-top:0.5rem;'>"
-                f"<table class='peer-table'><tr><th>Ticker</th><th>Name</th><th>P/E</th><th>Market Cap</th><th>Price</th><th>Sector</th></tr>"
-                f"{preview_rows}{more_rows}</table>"
-                f"</div>"
-            )
-
         return (
             "<div class='peer-section'>"
             f"{header_html}"
-            f"<table class='peer-table'><tr><th>Ticker</th><th>Name</th><th>P/E</th><th>Market Cap</th><th>Price</th><th>Sector</th></tr>"
-            f"{preview_rows}</table>"
-            f"{more_html}"
+            f"<div id='{toggle_id}' style='display:none;margin-top:0.5rem;'>"
+            f"<table class='peer-table'><thead><tr><th>Ticker</th><th>Name</th><th>P/E</th><th>Market Cap</th><th>Price</th><th>Sector</th></tr></thead>"
+            f"<tbody>{all_rows}</tbody>"
+            f"</table>"
+            f"</div>"
             "</div>"
         )
 
@@ -221,6 +196,11 @@ class FormattingService:
         lowered = text.lower()
         if lowered == generic_technical.lower():
             if section == 'technical':
+                return text
+            return f'No strong {section} signals detected.'
+
+        if lowered == generic_fundamental.lower():
+            if section == 'fundamental':
                 return text
             return f'No strong {section} signals detected.'
 
@@ -529,18 +509,19 @@ class FormattingService:
         if not dates or not prices_raw:
             return ''
 
-        valid_prices = []
-        for p in prices_raw:
+        valid_points = []
+        for date, price in zip(dates, prices_raw):
             try:
-                if p is not None:
-                    valid_prices.append(float(p))
-            except Exception:
+                numeric_price = float(price)
+            except (TypeError, ValueError):
                 continue
+            if math.isfinite(numeric_price):
+                valid_points.append((date, numeric_price))
 
-        if not valid_prices:
+        if not valid_points:
             return ''
-        first_price = valid_prices[0]
-        last_price = valid_prices[-1]
+        first_price = valid_points[0][1]
+        last_price = valid_points[-1][1]
         overall_change = last_price - first_price
         overall_change_pct = (overall_change / first_price) * 100 if first_price else 0.0
         change_color = '#10b981' if overall_change >= 0 else '#ef4444'
@@ -548,26 +529,6 @@ class FormattingService:
         perf_class = 'positive' if overall_change >= 0 else 'negative'
         
         chart_id = f"chart_{ticker.replace('.', '_')}_{int(time.time() * 1000)}"
-        
-        # Build an inline onclick JS string without using f-string braces so Python doesn't interpret JS object braces.
-        onclick_js = (
-            "(function(cid,t){"
-            "var d=document.getElementById(cid);var b=document.getElementById('btn_'+cid);if(!d)return;"
-            "var hidden=d.style.display==='none'||d.style.display=='';"
-            "if(hidden){d.style.display='block';if(b)b.textContent='Hide Chart ▲';"
-            "var L=document.getElementById('loading_'+cid);var C=document.getElementById('canvas_'+cid);"
-            "if(L)L.style.display='block';if(C)C.style.display='none';"
-            "fetch('/api/price-history?ticker='+encodeURIComponent(t)+'&period=1mo').then(r=>r.json()).then(function(data){"
-            "try{var ctx=document.getElementById('canvas_'+cid).getContext('2d');document.getElementById('canvas_'+cid).height=250;"
-            "try{if(window._inlineCharts&&window._inlineCharts[cid]){window._inlineCharts[cid].destroy()}}catch(e){};"
-            "var canvas=document.getElementById('canvas_'+cid);try{canvas.style.display='block';canvas.width=(canvas.clientWidth||Math.floor((canvas.parentElement&&canvas.parentElement.getBoundingClientRect&&canvas.parentElement.getBoundingClientRect().width)||600));}catch(e){};canvas.height=250;"
-            "// sanitize response;"
-            "var safeDates = (data.dates||[]).map(function(d){return d==null? '' : String(d);});"
-            "var safePrices = (data.prices||[]).map(function(p){return p==null? null : Number(p);});"
-            "var ch=new Chart(ctx,{type:'line',data:{labels:safeDates,datasets:[{data:safePrices,borderColor:'#10b981',backgroundColor:'#10b98118',fill:true,pointRadius:0}]},options:{responsive:false,maintainAspectRatio:false,plugins:{tooltip:{mode:'index',intersect:false,callbacks:{title:function(items){try{return items&&items.length? (items[0].label||'') : ''; }catch(e){return '';}},label:function(ctx){try{var y=ctx.parsed&&ctx.parsed.y;return (y==null)?'' : '$' + Number(y).toFixed(2);}catch(e){return '';}}}}}});"
-            "window._inlineCharts=window._inlineCharts||{};window._inlineCharts[cid]=ch;}catch(e){console.error(e)}}).finally(function(){if(L)L.style.display='none';if(C)C.style.display='block'});"
-            "}else{d.style.display='none';if(b)b.textContent='Chart';}})('" + chart_id + "','" + ticker + "')"
-        )
 
         return (
             f"<div class=\"perf-bar {perf_class}\">"
@@ -575,16 +536,16 @@ class FormattingService:
             f"<b>30-Day:</b>"
             f"<span style=\"color:{change_color};font-weight:600;\">{change_symbol}{overall_change_pct:.2f}% ({change_symbol}${overall_change:.2f})</span>"
             f"</span>"
-            f"<button class=\"toggle-chart-btn\" data-chart-id=\"{chart_id}\" data-ticker=\"{ticker}\" onclick=\"{onclick_js}\">"
+            f"<button class=\"toggle-chart-btn\" data-chart-id=\"{chart_id}\" data-ticker=\"{ticker}\" onclick=\"toggleChart(this)\">"
             f"<span id=\"btn_{chart_id}\">Chart</span>"
             f"</button>"
             f"</div>"
             f"<div id=\"{chart_id}\" class=\"chart-container\" style=\"display:none;\">"
             f"<div style=\"display:flex;justify-content:center;margin-bottom:0.75rem;\">"
             f"<div class=\"period-control\">"
-            f"<button class=\"period-btn\" data-period=\"1d\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\">1D</button>"
-            f"<button class=\"period-btn\" data-period=\"5d\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\">5D</button>"
-            f"<button class=\"period-btn active\" data-period=\"1mo\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\">1M</button>"
+            f"<button class=\"period-btn\" data-period=\"1d\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\" onclick=\"changePeriod(this)\">1D</button>"
+            f"<button class=\"period-btn\" data-period=\"5d\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\" onclick=\"changePeriod(this)\">5D</button>"
+            f"<button class=\"period-btn active\" data-period=\"1mo\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\" onclick=\"changePeriod(this)\">1M</button>"
             f"</div>"
             f"</div>"
             f"<canvas id=\"canvas_{chart_id}\" style=\"width:100%;height:250px;\"></canvas>"

@@ -6,6 +6,21 @@
 
 function registerAlpineComponents() {
 
+const INDEX_SUGGESTIONS = [
+    { symbol: '^GSPC', name: 'S&P 500' },
+    { symbol: '^IXIC', name: 'Nasdaq Composite' },
+    { symbol: '^DJI', name: 'Dow Jones' },
+    { symbol: '^RUT', name: 'Russell 2000' },
+    { symbol: '^FTSE', name: 'FTSE 100' },
+    { symbol: '^N225', name: 'Nikkei 225' },
+    { symbol: '^HSI', name: 'Hang Seng' },
+    { symbol: '^KS11', name: 'KOSPI' },
+    { symbol: '^SSEC', name: 'Shanghai Composite' },
+    { symbol: '^BVSP', name: 'Bovespa' },
+    { symbol: '^AORD', name: 'ASX 200' },
+    { symbol: '^GSPTSE', name: 'TSX' }
+];
+
 // ===================================================================
 // Chat Interface Component
 // ===================================================================
@@ -16,6 +31,38 @@ Alpine.data('chatInterface', () => ({
     loading: false,
     requestController: null,
     modelSelect: 'gemma3',
+    indexInput: '',
+    indexSuggestionsOpen: false,
+    indexActiveSuggestion: -1,
+    indexError: '',
+    indexLoading: false,
+
+    get filteredIndexSuggestions() {
+        const query = this.indexInput.trim().toLowerCase();
+        if (!query) return INDEX_SUGGESTIONS;
+        return INDEX_SUGGESTIONS.filter(({ symbol, name }) =>
+            `${symbol} ${name}`.toLowerCase().includes(query)
+        );
+    },
+
+    updateIndexSuggestionPlacement() {
+        this.$nextTick(() => {
+            requestAnimationFrame(() => {
+                const input = this.$refs.indexInput;
+                const dropdown = document.getElementById('indexSuggestions');
+                if (!input || !dropdown || !this.indexSuggestionsOpen) return;
+
+                const inputRect = input.getBoundingClientRect();
+                const dropdownHeight = Math.min(dropdown.scrollHeight, 220);
+                const spaceBelow = window.innerHeight - inputRect.bottom - 6;
+                const spaceAbove = inputRect.top - 6;
+                dropdown.classList.toggle(
+                    'above',
+                    spaceBelow < dropdownHeight && spaceAbove > spaceBelow
+                );
+            });
+        });
+    },
     
     init() {
         // Focus input on load
@@ -76,6 +123,89 @@ Alpine.data('chatInterface', () => ({
                 this.scrollToBottom();
                 this.$refs.chatInput?.focus();
             });
+        }
+    },
+
+    moveIndexSelection(direction) {
+        const count = this.filteredIndexSuggestions.length;
+        if (!count) return;
+        this.indexActiveSuggestion = Math.max(
+            0,
+            Math.min(count - 1, this.indexActiveSuggestion + direction)
+        );
+    },
+
+    async submitIndex(suggestion = null) {
+        if (this.loading || this.indexLoading) return;
+
+        const raw = suggestion
+            ? `${suggestion.symbol}|${suggestion.name}`
+            : this.indexInput.trim();
+        if (!raw) return;
+
+        let symbol;
+        let friendly;
+        let knownIndex = INDEX_SUGGESTIONS.find(({ symbol, name }) =>
+            raw.toLowerCase() === symbol.toLowerCase()
+            || raw.toLowerCase() === name.toLowerCase()
+        );
+        if (!knownIndex) {
+            knownIndex = INDEX_SUGGESTIONS.find(({ symbol, name }) =>
+                symbol.toLowerCase().includes(raw.toLowerCase())
+                || name.toLowerCase().includes(raw.toLowerCase())
+            );
+        }
+
+        if (knownIndex) {
+            ({ symbol, name: friendly } = knownIndex);
+        } else if (raw.includes('|')) {
+            const [first, second] = raw.split('|').map(value => value.trim());
+            if (first.startsWith('^') || /^[A-Z0-9.]{1,6}$/i.test(first)) {
+                symbol = first;
+                friendly = second || first;
+            } else {
+                symbol = second;
+                friendly = first || second;
+            }
+        } else {
+            const symbolMatch = raw.match(/\^[A-Z0-9.]{1,10}/i);
+            symbol = symbolMatch ? symbolMatch[0] : raw.toUpperCase();
+            friendly = symbolMatch ? raw.replace(symbolMatch[0], '').trim() || symbol : raw;
+        }
+
+        if (!symbol) {
+            this.indexError = 'Enter a valid index symbol or choose one from the list.';
+            return;
+        }
+
+        this.indexLoading = true;
+        this.indexError = '';
+        try {
+            const history = await fetchPriceHistory(symbol, '1d');
+            const hasPriceHistory = Array.isArray(history.dates)
+                && history.dates.length > 0
+                && Array.isArray(history.prices)
+                && history.prices.length > 0;
+            if (!hasPriceHistory) {
+                this.indexError = `No intraday price data found for ${symbol}. Try a Yahoo-style index symbol such as ^GSPC.`;
+                return;
+            }
+
+            if (this.chatHistory.length > 0 && !window.confirm(
+                'Starting a new index search will clear your current conversation. Continue?'
+            )) {
+                return;
+            }
+
+            this.chatHistory = [];
+            this.indexInput = '';
+            this.indexSuggestionsOpen = false;
+            await this.sendMessage(`index:${symbol}|${friendly}`);
+        } catch (error) {
+            console.error('Unable to validate index symbol:', error);
+            this.indexError = 'Could not validate the index symbol. Please try again.';
+        } finally {
+            this.indexLoading = false;
         }
     },
     
