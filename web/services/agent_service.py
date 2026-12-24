@@ -18,6 +18,7 @@ Response shape returned to the route:
 """
 from __future__ import annotations
 import json
+import logging
 import re
 from typing import Any, Dict, List
 
@@ -30,6 +31,7 @@ from src.tools.web_search import normalize_result_url
 
 MAX_TOOL_ITERATIONS = 5
 _SYSTEM_PROMPT = load_system_prompt(TOOL_SCHEMAS)
+logger = logging.getLogger(__name__)
 _TOOL_CALL_RE = re.compile(r"<tool_call>(.*?)</tool_call>", re.DOTALL)
 _COMPARISON_SIGNAL_RE = re.compile(
     r'\b(compare|vs\.?|versus|against|better than|worse than|compared to|between|'
@@ -98,6 +100,12 @@ class AgentService:
         last_analyzed_ticker: str = "",
     ) -> Dict[str, Any]:
         current_context_ticker = (last_analyzed_ticker or "").upper().strip()
+
+        doing_match = re.fullmatch(
+            r"\s*how\s+is\s+(.+?)\s+doing\s*[?.!]*\s*", user_message, re.IGNORECASE
+        )
+        if doing_match and doing_match.group(1).lower() not in {"it", "this", "that"}:
+            return self._run_named_analysis(doing_match.group(1), current_context_ticker)
 
         # Explicit comparison requests are easier to answer deterministically than
         # through the single-stock tool loop, so handle them up front.
@@ -524,6 +532,63 @@ class AgentService:
             "reply": f"I compared {analyses[0].ticker} and {analyses[1].ticker}. See the comparison card below.",
             "analysis_html": comparison_html,
             "last_analyzed_ticker": analyses[0].ticker,
+        }
+
+    def _run_named_analysis(self, company_name: str, previous_ticker: str) -> Dict[str, Any]:
+        """Resolve the named company before producing a full analysis card."""
+        updates: List[str] = []
+        resolve_str, label = self.executor.execute("resolve_ticker", {"company_name": company_name})
+        updates.append(label)
+        try:
+            resolved = json.loads(resolve_str)
+        except (TypeError, json.JSONDecodeError):
+            logger.warning("Invalid ticker resolution response for %r", company_name)
+            resolved = {}
+        ticker = resolved.get("ticker", "") if isinstance(resolved, dict) else ""
+        if not isinstance(ticker, str) or not ticker.strip():
+            return {
+                "tool_updates": updates,
+                "reply": f"I couldn't resolve {company_name} to a stock ticker, so no analysis card was generated.",
+                "analysis_html": "",
+                "last_analyzed_ticker": previous_ticker,
+            }
+
+        ticker = ticker.upper().strip()
+        analysis_str, label = self.executor.execute("run_full_analysis", {"ticker": ticker})
+        updates.append(label)
+        try:
+            result = json.loads(analysis_str)
+        except (TypeError, json.JSONDecodeError):
+            logger.warning("Invalid analysis response for %s", ticker)
+            result = {}
+        if (
+            not isinstance(result, dict)
+            or result.get("error")
+            or str(result.get("ticker", "")).upper() != ticker
+        ):
+            error = result.get("error", "unexpected ticker") if isinstance(result, dict) else "invalid response"
+            logger.warning("Analysis failed for %s: %s", ticker, error)
+            return {
+                "tool_updates": updates,
+                "reply": f"I couldn't complete the analysis for {ticker}, so no card was generated. Please try again.",
+                "analysis_html": "",
+                "last_analyzed_ticker": previous_ticker,
+            }
+
+        card = self.formatter.ensure_analysis_markup(result, ticker, result.get("analysis_html", ""))
+        if not card:
+            logger.warning("Analysis card could not be rendered for %s", ticker)
+            return {
+                "tool_updates": updates,
+                "reply": f"The analysis for {ticker} finished, but its card couldn't be displayed. Please try again.",
+                "analysis_html": "",
+                "last_analyzed_ticker": previous_ticker,
+            }
+        return {
+            "tool_updates": updates,
+            "reply": f"I ran a full analysis for {ticker}. See the detailed recommendation card below.",
+            "analysis_html": card,
+            "last_analyzed_ticker": ticker,
         }
 
     def _force_full_analysis(
@@ -1119,7 +1184,8 @@ class AgentService:
             lines = [
                 f"[FOLLOW-UP CONTEXT for {ticker}]",
                 f"The user is asking for more detail on the previous {horizon_labels.get(horizon, horizon)} outlook.",
-                f"Previous rating: {horizon_rec.get('label', 'N/A')} | Score: {horizon_rec.get('score', 'N/A')}",
+                f"Previous rating: {horizon_rec.get('label', 'N/A')} | "
+                f"Score: {'N/A' if horizon_rec.get('score') is None else horizon_rec['score']}",
             ]
 
             if horizon_rec.get('summary'):
@@ -1164,16 +1230,23 @@ class AgentService:
         """Fetch live technical values for *ticker* and return a context note
         scoped to the indicators mentioned in the question."""
         try:
+            from src.tools.base import is_finite
             from src.tools.technical_analysis import TechnicalAnalysis
             result = TechnicalAnalysis().analyze(ticker)
             if not result or not result.data:
                 return ""
             d = result.data
 
+            def _num(key: str, spec: str = ".2f") -> str:
+                value = d.get(key)
+                return format(value, spec) if is_finite(value) else "N/A"
+
             # Always include price + MACD block since it's the most common follow-up.
+            price = f"${_num('current_price')}" if is_finite(d.get("current_price")) else "N/A"
+            change = f"{_num('price_change')}%" if is_finite(d.get("price_change")) else "N/A"
             lines = [
                 f"[TECHNICAL DATA for {ticker}]",
-                f"Price: ${d.get('current_price', 'N/A'):.2f}  |  Day change: {d.get('price_change', 0):.2f}%",
+                f"Price: {price}  |  Day change: {change}",
             ]
 
             q = (user_message or "").lower()
@@ -1181,44 +1254,53 @@ class AgentService:
             if any(k in q for k in ("macd", "crossover", "signal line", "histogram", "divergence")):
                 macd = d.get("macd")
                 sig  = d.get("macd_signal")
-                hist = d.get("macd_hist")
-                cross = "bearish" if (macd is not None and sig is not None and macd < sig) else \
-                        "bullish" if (macd is not None and sig is not None and macd > sig) else "neutral"
+                if not (is_finite(macd) and is_finite(sig)):
+                    status = "N/A"
+                elif macd > sig:
+                    status = "MACD above its signal line"
+                elif macd < sig:
+                    status = "MACD below its signal line"
+                else:
+                    status = "MACD level with its signal line"
                 lines.append(
-                    f"MACD: {macd:.4f}  |  Signal: {sig:.4f}  |  Histogram: {hist:.4f}  |  Status: {cross} crossover"
+                    f"MACD: {_num('macd', '.4f')}  |  Signal: {_num('macd_signal', '.4f')}  |  "
+                    f"Histogram: {_num('macd_hist', '.4f')}  |  Status: {status}"
                 )
 
             if any(k in q for k in ("rsi", "overbought", "oversold")):
                 rsi = d.get("rsi")
-                state = "overbought" if rsi and rsi > 70 else "oversold" if rsi and rsi < 30 else "neutral"
-                lines.append(f"RSI: {rsi:.2f} ({state})")
+                state = ""
+                if is_finite(rsi):
+                    state = " (overbought)" if rsi > 70 else " (oversold)" if rsi < 30 else " (neutral)"
+                lines.append(f"RSI: {_num('rsi')}{state}")
 
             if any(k in q for k in ("stoch", "stochastic")):
-                lines.append(f"Stoch %K: {d.get('stoch_k', 'N/A'):.2f}  |  %D: {d.get('stoch_d', 'N/A'):.2f}")
+                lines.append(f"Stoch %K: {_num('stoch_k')}  |  %D: {_num('stoch_d')}")
 
             if any(k in q for k in ("adx", "trend strength", "directional")):
                 adx = d.get("adx")
-                strength = "strong" if adx and adx > 25 else "weak"
+                strength = ""
+                if is_finite(adx):
+                    strength = " (strong trend)" if adx > 25 else " (weak trend)"
                 lines.append(
-                    f"ADX: {adx:.2f} ({strength} trend)  |  +DI: {d.get('adx_positive', 'N/A'):.2f}  |  -DI: {d.get('adx_negative', 'N/A'):.2f}"
+                    f"ADX: {_num('adx')}{strength}  |  +DI: {_num('adx_positive')}  |  -DI: {_num('adx_negative')}"
                 )
 
             if any(k in q for k in ("bollinger", "bb", "band")):
                 lines.append(
-                    f"Bollinger Bands — Upper: {d.get('bb_upper', 'N/A'):.2f}  |  Mid: {d.get('bb_middle', 'N/A'):.2f}  |  Lower: {d.get('bb_lower', 'N/A'):.2f}"
+                    f"Bollinger Bands — Upper: {_num('bb_upper')}  |  Mid: {_num('bb_middle')}  |  Lower: {_num('bb_lower')}"
                 )
 
             if any(k in q for k in ("sma", "ema", "moving average", "golden cross", "death cross")):
                 lines.append(
-                    f"SMA20: {d.get('sma_20', 'N/A'):.2f}  |  SMA50: {d.get('sma_50', 'N/A'):.2f}  |  SMA200: {d.get('sma_200', 'N/A'):.2f}  |  EMA20: {d.get('ema_20', 'N/A'):.2f}"
+                    f"SMA20: {_num('sma_20')}  |  SMA50: {_num('sma_50')}  |  SMA200: {_num('sma_200')}  |  EMA20: {_num('ema_20')}"
                 )
 
             if any(k in q for k in ("obv", "on-balance", "on balance")):
-                lines.append(f"OBV: {d.get('obv', 'N/A'):.0f}")
+                lines.append(f"OBV: {_num('obv', '.0f')}")
 
             if any(k in q for k in ("mfi", "money flow")):
-                mfi = d.get("mfi")
-                lines.append(f"MFI: {mfi:.2f}" if mfi else "MFI: N/A")
+                lines.append(f"MFI: {_num('mfi')}")
 
             # Always append SMA position flags for context.
             flags = []
@@ -1246,6 +1328,14 @@ class AgentService:
         text = (reply or "").strip()
         if not text:
             return text
+
+        if not has_analysis_html:
+            text = re.sub(
+                r"\b(?:see|view|check|refer to)\s+(?:the\s+)?(?:full\s+|detailed\s+|analysis\s+|recommendation\s+)*card\s+below[.!]?",
+                "An analysis card is not available for this response.",
+                text,
+                flags=re.IGNORECASE,
+            )
 
         # Remove tool-execution narration that leaks implementation details.
         # Covers: "I ran/called/used/performed ... using/with <tool> ...",
@@ -1395,4 +1485,3 @@ class AgentService:
             if t.lower() not in _SKIP_WORDS and t.upper() not in _TICKER_NOISE
         ]
         return bool(candidates)
-

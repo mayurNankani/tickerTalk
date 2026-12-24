@@ -19,7 +19,11 @@ from adapters.market_data.interface import MarketDataAdapter
 from adapters.news.interface import NewsAdapter
 from adapters.sentiment.interface import SentimentAdapter
 from adapters.company_lookup.interface import CompanyLookupAdapter
-from src.agent_improved import StockAnalysisAgentImproved
+from src.agent_improved import (
+    NOT_ENOUGH_DATA,
+    StockAnalysisAgentImproved,
+    has_horizon_data,
+)
 
 
 class StockAnalysisUseCase:
@@ -84,6 +88,12 @@ class StockAnalysisUseCase:
         # Horizons using new engine weights (ensures consistency with proposal)
         horizons = {}
         for horizon in ("short", "medium", "long"):
+            if not has_horizon_data(horizon, fundamental, technical):
+                # Unrated: a neutral placeholder score must not surface as a HOLD
+                horizons[horizon] = RecommendationDetail(
+                    horizon=horizon, rating="n/a", score=None, reasons=[NOT_ENOUGH_DATA]
+                )
+                continue
             composite = compute_weighted_score(horizon, comp_scores)
             rating = derive_rating(composite)
             # Reasons reuse summaries from legacy parts (can be refined later)

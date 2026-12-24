@@ -146,6 +146,12 @@ class SentimentAnalyzer:
                 'unavailable': True,
             }
     
+    @staticmethod
+    def _is_usable(result: Optional[Dict[str, Any]]) -> bool:
+        if not result or result.get('unavailable'):
+            return False
+        return any(result['probabilities'].values())
+
     def analyze_news_articles(self, articles: List[Dict[str, str]]) -> Dict[str, Any]:
         """
         Analyze sentiment across multiple news articles.
@@ -187,6 +193,12 @@ class SentimentAnalyzer:
             headline_sentiment = self.analyze_text(headline) if headline else None
             summary_sentiment = self.analyze_text(summary) if summary else None
             
+            # A failed analysis (all-zero probabilities) is not a reading; use what remains
+            if not self._is_usable(headline_sentiment):
+                headline_sentiment = None
+            if not self._is_usable(summary_sentiment):
+                summary_sentiment = None
+
             if headline_sentiment and summary_sentiment:
                 # Combine with weighting
                 combined_probs = {

@@ -41,8 +41,11 @@ TECHNICAL_TOOLTIPS = {
     "mfi": "Money Flow Index; volume-weighted momentum oscillator, extremes suggest overbought/oversold.",
     "sma_20": "20-period Simple Moving Average; price above suggests short-term uptrend.",
     "sma_50": "50-period Simple Moving Average; price above suggests medium-term uptrend.",
-    "sma_20_cross_50": "True when SMA20 crosses above SMA50 indicating a bullish trend change (golden cross)."
+    "sma_20_cross_50": "True when SMA20 crossed above SMA50 on the latest bar."
 }
+
+
+RULES_DISCLAIMER = "Rule-based signals, not backtested and not personalized investment advice."
 
 
 class FormattingService:
@@ -244,15 +247,15 @@ class FormattingService:
         all_keys = list(FUNDAMENTAL_TOOLTIPS.keys()) + list(TECHNICAL_TOOLTIPS.keys())
         all_keys.sort(key=len, reverse=True)
 
-        for key in all_keys:
+        def _wrap(match) -> str:
+            key = match.group(1).lower()
             tooltip = FUNDAMENTAL_TOOLTIPS.get(key) or TECHNICAL_TOOLTIPS.get(key)
-            text = re.sub(
-                rf'\b{re.escape(key)}\b',
-                f'<span title="{tooltip}">{key}</span>',
-                text,
-                flags=re.IGNORECASE
-            )
-        return text
+            # Keep the reader's capitalisation (MACD, RSI) rather than the lookup key's
+            return f'<span title="{tooltip}">{match.group(1)}</span>'
+
+        # One pass, so a term inside an inserted tooltip is never wrapped again
+        pattern = '|'.join(re.escape(key) for key in all_keys)
+        return re.sub(rf'\b({pattern})\b', _wrap, text, flags=re.IGNORECASE)
 
     @staticmethod
     def to_bullets(text: str) -> str:
@@ -294,12 +297,14 @@ class FormattingService:
             'BUY':        'badge-buy',
             'HOLD':       'badge-hold',
             'SELL':       'badge-sell',
+            'STRONG SELL': 'badge-sell',
         }
         icon_map = {
             'STRONG BUY': '▲▲',
             'BUY':        '▲',
             'HOLD':       '◆',
             'SELL':       '▼',
+            'STRONG SELL': '▼▼',
         }
         css_class = class_map.get(label, 'badge-na')
         icon = icon_map.get(label, '—')
@@ -630,28 +635,21 @@ class FormattingService:
         
         # Parse short-term summary (technical + sentiment)
         short_summary = str(short.get('summary', '') or '')
-        short_tech = ''
-        short_sentiment = ''
-        
-        if '|' in short_summary:
-            short_parts = self._parse_summary_sections(short_summary)
-            short_tech = short_parts.get('technical', '')
-            short_sentiment = short_parts.get('sentiment', '')
+        short_parts = self._parse_summary_sections(short_summary)
+        short_tech = short_parts['technical']
+        short_sentiment = short_parts['sentiment']
+        if not any(short_parts.values()):
+            short_tech = short_summary
 
-        short_tech = self._clean_reason_summary(short_tech or short_summary, 'technical')
+        short_tech = self._clean_reason_summary(short_tech, 'technical')
         short_sentiment = self._clean_reason_summary(short_sentiment, 'sentiment')
         
         # Parse medium-term summary (fundamental + technical + sentiment)
         medium_summary = str(medium.get('summary', '') or '')
-        medium_fund = ''
-        medium_tech = ''
-        medium_sentiment = ''
-        
-        if '|' in medium_summary:
-            medium_parts = self._parse_summary_sections(medium_summary)
-            medium_fund = medium_parts.get('fundamental', '')
-            medium_tech = medium_parts.get('technical', '')
-            medium_sentiment = medium_parts.get('sentiment', '')
+        medium_parts = self._parse_summary_sections(medium_summary)
+        medium_fund = medium_parts['fundamental']
+        medium_tech = medium_parts['technical']
+        medium_sentiment = medium_parts['sentiment']
 
         if not (medium_fund or medium_tech or medium_sentiment) and medium_summary:
             medium_tech = medium_summary
@@ -662,15 +660,10 @@ class FormattingService:
         
         # Parse long-term summary (fundamental + technical + sentiment)
         long_summary = str(long.get('summary', '') or '')
-        long_fund = ''
-        long_tech = ''
-        long_sentiment = ''
-        
-        if '|' in long_summary:
-            long_parts = self._parse_summary_sections(long_summary)
-            long_fund = long_parts.get('fundamental', '')
-            long_tech = long_parts.get('technical', '')
-            long_sentiment = long_parts.get('sentiment', '')
+        long_parts = self._parse_summary_sections(long_summary)
+        long_fund = long_parts['fundamental']
+        long_tech = long_parts['technical']
+        long_sentiment = long_parts['sentiment']
 
         if not (long_fund or long_tech or long_sentiment) and long_summary:
             long_tech = long_summary
@@ -714,7 +707,8 @@ class FormattingService:
 
         risk_note = (
             "<div class='horizon-risk-note'>"
-            "Signals can change quickly after earnings releases, guidance updates, and macro shocks."
+            "Signals can change quickly after earnings releases, guidance updates, and macro shocks. "
+            f"{RULES_DISCLAIMER}"
             "</div>"
         )
 
@@ -866,12 +860,14 @@ class FormattingService:
                 "BUY": "badge-buy",
                 "HOLD": "badge-hold",
                 "SELL": "badge-sell",
+                "STRONG SELL": "badge-sell",
             }
             icon_map = {
                 "STRONG BUY": "▲▲",
                 "BUY": "▲",
                 "HOLD": "◆",
                 "SELL": "▼",
+                "STRONG SELL": "▼▼",
             }
             css_class = class_map.get(label_u, "badge-na")
             icon = icon_map.get(label_u, "—")
@@ -916,6 +912,7 @@ class FormattingService:
             f"{_row('Short-term (1 week)', recs.get('short_term', {}) or {})}"
             f"{_row('Medium-term (3 months)', recs.get('medium_term', {}) or {})}"
             f"{_row('Long-term (6-12 months)', recs.get('long_term', {}) or {})}"
+            f"<div class='horizon-risk-note'>{RULES_DISCLAIMER}</div>"
             f"</div>"
             f"</div>"
         )

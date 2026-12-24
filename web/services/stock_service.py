@@ -7,6 +7,7 @@ import re
 from typing import Dict, Any, Optional, List
 from repositories.stock_repository import IStockRepository
 from application.use_cases.run_stock_analysis import StockAnalysisUseCase
+from src.agent_improved import build_horizon_summaries
 from adapters.market_data.yahoo_finance_adapter import YahooFinanceAdapter
 from adapters.market_data.yahoo_finance_screener_adapter import YahooFinanceScreenerAdapter
 from adapters.news.finnhub_adapter import FinnhubNewsAdapter
@@ -14,6 +15,10 @@ from adapters.sentiment.finbert_adapter import FinbertSentimentAdapter
 from adapters.company_lookup.yahoo_company_lookup_adapter import YahooCompanyLookupAdapter
 from models import StockAnalysis, CompanyMatch
 from core.models.market import MarketOverview
+
+
+# Recommendation engine rating -> horizon badge label
+_HORIZON_LABELS = {'buy': 'BUY', 'hold': 'HOLD', 'sell': 'SELL'}
 
 
 class StockAnalysisService:
@@ -225,134 +230,30 @@ class StockAnalysisService:
                 technical = legacy.get('technical', {})
                 sentiment = legacy.get('sentiment', {})
 
-                # Helper to map rating/score -> legacy styled label
-                def _label(rating: str, score: float) -> str:
-                    rating = (rating or '').lower()
-                    if rating == 'buy':
-                        return 'STRONG BUY' if score >= 70 else 'BUY'
-                    if rating == 'sell':
-                        return 'STRONG SELL' if score < 30 else 'SELL'
-                    return 'HOLD'
-
                 # Confidence weighting mirroring original agent logic
                 f_conf = fundamental.get('confidence', 0) or 0
                 t_conf = technical.get('confidence', 0) or 0
                 s_conf = sentiment.get('confidence', 0) or 0
 
                 # Build summaries with prefixed segments so formatting_service can split them
-                def _reason_items(summary: str) -> list[str]:
-                    text = (summary or '').strip()
-                    if not text:
-                        return []
-                    return [item.strip() for item in text.split(',') if item.strip()]
+                summaries = build_horizon_summaries(fundamental, technical, sentiment)
 
-                def _select_horizon_items(section: str, horizon: str, summary: str) -> str:
-                    items = _reason_items(summary)
-                    if not items:
-                        return ''
+                def _term(key: str, confidence: float) -> Dict[str, Any]:
+                    h = horizons[key]
+                    label = _HORIZON_LABELS.get((h.get('rating') or '').lower(), 'N/A')
+                    return {
+                        'label': label,
+                        'summary': summaries[key],
+                        'score': h.get('score'),
+                        'confidence': 0 if label == 'N/A' else round(confidence, 1),
+                    }
 
-                    if section == 'fundamental' and horizon == 'medium':
-                        return ', '.join(items[:2])
-
-                    if section == 'fundamental' and horizon == 'long':
-                        quality_terms = ('debt', 'liquidity', 'margin', 'roe', 'book value', 'current ratio')
-                        quality_items = [item for item in items if any(term in item.lower() for term in quality_terms)]
-                        chosen = quality_items[:2] or items[-2:]
-                        return ', '.join(chosen)
-
-                    if section == 'technical' and horizon == 'medium':
-                        medium_terms = ('macd', 'rsi', 'adx', 'sma20', 'sma50', 'stochastic', 'mfi')
-                        medium_items = [item for item in items if any(term in item.lower() for term in medium_terms)]
-                        chosen = medium_items[:2] or items[:2]
-                        return ', '.join(chosen)
-
-                    if section == 'technical' and horizon == 'long':
-                        long_terms = ('sma200', 'golden cross', 'major golden cross', 'long-term uptrend', 'long-term downtrend')
-                        long_items = [item for item in items if any(term in item.lower() for term in long_terms)]
-                        return ', '.join(long_items[:2])
-
-                    if section == 'sentiment' and horizon == 'medium':
-                        return ', '.join(items[:1])
-
-                    return ', '.join(items)
-
-                def _horizon_reason(section: str, horizon: str, summary: str) -> str:
-                    text = _select_horizon_items(section, horizon, summary)
-                    if not text:
-                        return ''
-
-                    if section == 'technical' and horizon == 'short':
-                        return f"Near-term momentum setup: {text}"
-                    if section == 'sentiment' and horizon == 'short':
-                        return f"News-driven catalyst bias (1-4 weeks): {text}"
-
-                    if section == 'fundamental' and horizon == 'medium':
-                        return f"Fundamental setup for the next quarter: {text}"
-                    if section == 'technical' and horizon == 'medium':
-                        return f"Trend confirmation over the next few months: {text}"
-                    if section == 'sentiment' and horizon == 'medium':
-                        return f"Sentiment tailwind/headwind for medium term: {text}"
-
-                    if section == 'fundamental' and horizon == 'long':
-                        return f"Long-horizon business quality and valuation: {text}"
-                    if section == 'technical' and horizon == 'long':
-                        return f"Primary trend structure for 6-12 months: {text}"
-
-                    return text
-
-                def _short_summary():
-                    parts = []
-                    tech = _horizon_reason('technical', 'short', technical.get('summary', ''))
-                    sent = _horizon_reason('sentiment', 'short', sentiment.get('summary', ''))
-                    if tech: parts.append(f"Technical: {tech}")
-                    if sent: parts.append(f"Sentiment: {sent}")
-                    return ' | '.join(parts)
-
-                def _medium_summary():
-                    parts = []
-                    fund = _horizon_reason('fundamental', 'medium', fundamental.get('summary', ''))
-                    tech = _horizon_reason('technical', 'medium', technical.get('summary', ''))
-                    sent = _horizon_reason('sentiment', 'medium', sentiment.get('summary', ''))
-                    if fund: parts.append(f"Fundamentals: {fund}")
-                    if tech: parts.append(f"Technical: {tech}")
-                    if sent: parts.append(f"Sentiment: {sent}")
-                    return ' | '.join(parts)
-
-                def _long_summary():
-                    parts = []
-                    fund = _horizon_reason('fundamental', 'long', fundamental.get('summary', ''))
-                    tech = _horizon_reason('technical', 'long', technical.get('summary', ''))
-                    if fund: parts.append(f"Fundamentals: {fund}")
-                    if tech: parts.append(f"Technical: {tech}")
-                    return ' | '.join(parts)
-
-                # Short horizon
                 if horizons.get('short'):
-                    h = horizons['short']
-                    short_term = {
-                        'label': _label(h.get('rating'), h.get('score', 0)),
-                        'summary': _short_summary(),
-                        'score': h.get('score'),
-                        'confidence': round(t_conf * 0.8 + s_conf * 0.2, 1)
-                    }
-                # Medium horizon
+                    short_term = _term('short', t_conf * 0.8 + s_conf * 0.2)
                 if horizons.get('medium'):
-                    h = horizons['medium']
-                    medium_term = {
-                        'label': _label(h.get('rating'), h.get('score', 0)),
-                        'summary': _medium_summary(),
-                        'score': h.get('score'),
-                        'confidence': round(f_conf * 0.55 + t_conf * 0.35 + s_conf * 0.10, 1)
-                    }
-                # Long horizon
+                    medium_term = _term('medium', f_conf * 0.55 + t_conf * 0.35 + s_conf * 0.10)
                 if horizons.get('long'):
-                    h = horizons['long']
-                    long_term = {
-                        'label': _label(h.get('rating'), h.get('score', 0)),
-                        'summary': _long_summary(),
-                        'score': h.get('score'),
-                        'confidence': round(f_conf * 0.8 + t_conf * 0.2, 1)
-                    }
+                    long_term = _term('long', f_conf * 0.8 + t_conf * 0.2)
         except Exception as e:
             print(f"[WARN] Failed to derive legacy horizons from unified report: {e}")
 

@@ -19,18 +19,47 @@ def init_stock_routes(agent_service: AgentService, **_kwargs):
     """
     stock_bp = Blueprint('stock', __name__)
 
-    @stock_bp.route('/')
-    def index():
-        """Serve the main HTML page"""
+    def render_page(page: str):
         try:
             routes_dir = os.path.dirname(os.path.abspath(__file__))
             web_dir = os.path.dirname(routes_dir)
             html_path = os.path.join(web_dir, 'index.html')
             with open(html_path, 'r', encoding='utf-8') as f:
                 content = f.read()
+            is_paper_page = page == 'paper'
+            content = content.replace(
+                '<body>',
+                f'<body class="{"paper-page" if is_paper_page else "chat-page"}">',
+                1,
+            )
+            content = content.replace(
+                '<title>TickerTalk</title>',
+                f'<title>TickerTalk{" · Paper Trading" if is_paper_page else ""}</title>',
+                1,
+            )
+            content = content.replace(
+                'data-current-chat',
+                'aria-current="page"' if not is_paper_page else '',
+                1,
+            )
+            content = content.replace(
+                'data-current-paper',
+                'aria-current="page"' if is_paper_page else '',
+                1,
+            )
             return Response(content, mimetype='text/html')
         except Exception as e:
             return f"Error loading page: {e}", 500
+
+    @stock_bp.route('/')
+    def index():
+        """Serve the stock-analysis chat page."""
+        return render_page('chat')
+
+    @stock_bp.route('/paper-trading')
+    def paper_trading():
+        """Serve the paper-trading dashboard page."""
+        return render_page('paper')
 
     @stock_bp.route('/chat', methods=['POST'])
     def chat():
@@ -84,4 +113,3 @@ def init_stock_routes(agent_service: AgentService, **_kwargs):
         return jsonify(response_payload)
 
     return stock_bp
-

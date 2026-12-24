@@ -9,16 +9,28 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     
-    <link rel="stylesheet" href="/static/style.css?v=4">
+    <link rel="stylesheet" href="/static/style.css?v=9">
 </head>
 <body>
     <header x-data="themeToggle()">
-        <div class="header-left">
-            <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
-            </svg>
-            <div class="logo">Ticker<span>Talk</span></div>
-        </div>
+        <nav class="header-left product-nav" aria-label="Products">
+            <a class="logo-link product-link ticker-talk-link" href="/" aria-label="TickerTalk home" data-current-chat>
+                <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+                </svg>
+                <span class="logo">Ticker<span>Talk</span></span>
+            </a>
+            <span class="product-divider" aria-hidden="true"></span>
+            <a class="logo-link product-link ticker-tradelab-link" href="/paper-trading" aria-label="TickerTradeLab paper trading" data-current-paper>
+                <svg class="logo-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M9 3h6"/>
+                    <path d="M10 3v6.2L5.3 17a2.5 2.5 0 0 0 2.1 3.8h9.2a2.5 2.5 0 0 0 2.1-3.8L14 9.2V3"/>
+                    <path d="M7.7 15h8.6"/>
+                    <path d="m10 12 1.5 1.5L14 11"/>
+                </svg>
+                <span class="logo">Ticker<span>TradeLab</span></span>
+            </a>
+        </nav>
         <div class="header-right">
             <button class="theme-toggle" 
                     :title="'Toggle theme'" 
@@ -30,6 +42,182 @@
     <!-- Chat Interface Container - shared state for main and bottom-bar -->
     <div x-data="chatInterface()">
     <main @keydown.escape.window="handleKeydown($event)">
+        <section class="paper-dashboard" id="paperDashboard" aria-labelledby="paperDashboardTitle">
+            <div class="paper-heading">
+                <div>
+                    <p class="paper-eyebrow">TickerTalk simulation</p>
+                    <h1 id="paperDashboardTitle">PAPER ONLY — NO BROKER CONNECTED</h1>
+                    <p class="paper-intro">Local paper trading only, with a virtual $1,000. Use the combined local launcher to start the web app and collector together.</p>
+                    <p class="paper-intro" id="paperEntryStatus" role="status">Checking whether automatic paper buys are available...</p>
+                    <p class="paper-intro paper-warning" id="paperVwapOverride" role="status" hidden></p>
+                    <p class="paper-intro">The button pauses new buys only; risk and position exits continue while the collector is running. Rankings run every 15 minutes when sufficient data is available.</p>
+                </div>
+                <div class="paper-automation">
+                    <span class="paper-mode-pill" id="paperMode">Paper mode · API status pending</span>
+                    <button type="button" class="paper-button paper-button-primary" id="paperAutomation" disabled aria-pressed="false">Loading buy controls...</button>
+                </div>
+            </div>
+            <p class="paper-disclaimer"><strong>Simulation, not a promise:</strong> paper fills use assumptions and results do not prove live profitability. No broker connection or live orders are available here. Strategy signals use one-minute data forward-only.</p>
+
+            <div class="paper-error" id="paperError" role="alert" hidden></div>
+            <p class="paper-loading" id="paperLoading" role="status">Connecting to paper-trading dashboard…</p>
+            <div class="paper-content" id="paperContent" hidden>
+                <div class="paper-summary-grid" aria-label="Paper account summary">
+                    <article class="paper-metric"><span>Cash</span><strong id="paperCash">—</strong></article>
+                    <article class="paper-metric"><span>Equity</span><strong id="paperEquity">—</strong></article>
+                    <article class="paper-metric"><span>Realized P&amp;L</span><strong id="paperRealized">—</strong></article>
+                    <article class="paper-metric"><span>Unrealized P&amp;L</span><strong id="paperUnrealized">—</strong></article>
+                    <article class="paper-metric"><span>Starting virtual cash</span><strong id="paperStartingCash">$1,000.00</strong></article>
+                </div>
+
+                <section class="paper-card paper-guardrails" aria-labelledby="paperGuardrailsTitle">
+                    <div class="paper-guardrails-heading">
+                        <div>
+                            <h2 id="paperGuardrailsTitle">Entry risk guardrails</h2>
+                            <p>Equity-loss limits can halt new paper entries; they do not guarantee an exit price.</p>
+                        </div>
+                        <strong id="paperGuardrailStatus" class="paper-guardrail-status">Status unavailable</strong>
+                    </div>
+                    <p class="paper-note" id="paperDataLossHaltStatus" role="status">Checking all-day data-loss halt...</p>
+                    <button type="button" class="paper-button" id="paperDataLossHalt" disabled>Loading data-loss control...</button>
+                    <p class="paper-note">Turning this halt off allows new paper buys after lost updates, increasing the risk of unreliable simulation results. Stale-price and insufficient-data checks remain active; pending buys are canceled when data is lost. Existing ranking results update at the next check.</p>
+                    <div class="paper-guardrail-periods">
+                        <article class="paper-guardrail-period" aria-labelledby="paperDailyGuardrailTitle">
+                            <h3 id="paperDailyGuardrailTitle">Daily · 1% loss limit</h3>
+                            <dl class="paper-status-list">
+                                <div><dt>Entry status</dt><dd id="paperDailyStatus">Unknown</dd></div>
+                                <div><dt>Loss from baseline</dt><dd id="paperDailyLoss">—</dd></div>
+                                <div><dt>Baseline equity</dt><dd id="paperDailyBaseline">—</dd></div>
+                            </dl>
+                        </article>
+                        <article class="paper-guardrail-period" aria-labelledby="paperWeeklyGuardrailTitle">
+                            <h3 id="paperWeeklyGuardrailTitle">Weekly · 2% loss limit</h3>
+                            <dl class="paper-status-list">
+                                <div><dt>Entry status</dt><dd id="paperWeeklyStatus">Unknown</dd></div>
+                                <div><dt>Loss from baseline</dt><dd id="paperWeeklyLoss">—</dd></div>
+                                <div><dt>Baseline equity</dt><dd id="paperWeeklyBaseline">—</dd></div>
+                            </dl>
+                        </article>
+                    </div>
+                    <p class="paper-guardrail-caveat"><strong>Important:</strong> Stops use a volatility-based estimate and are not guaranteed prices. Exits require a subsequent observed trade; gaps or fast markets may result in larger losses.</p>
+                </section>
+
+                <div class="paper-status-grid" aria-label="Feed and strategy status">
+                    <article class="paper-card">
+                        <h2>Data &amp; collector</h2>
+                        <dl class="paper-status-list">
+                            <div><dt>Collector</dt><dd id="paperCollector">—</dd></div>
+                            <div><dt>Market feed</dt><dd id="paperFeed">—</dd></div>
+                            <div><dt>Provider</dt><dd id="paperProvider">—</dd></div>
+                            <div><dt>Entitlement</dt><dd id="paperEntitlement">—</dd></div>
+                            <div><dt>Latest 1-minute bar</dt><dd id="paperLastBar">—</dd></div>
+                            <div><dt>Latest market trade received</dt><dd id="paperLastTrade">—</dd></div>
+                            <div><dt>Latest paper trade</dt><dd id="paperLastPaperTrade">—</dd></div>
+                            <div><dt>Market status</dt><dd id="paperMarket">—</dd></div>
+                            <div><dt>Data gaps</dt><dd id="paperGaps">—</dd></div>
+                            <div><dt>Stale symbols</dt><dd id="paperStale">—</dd></div>
+                            <div><dt>Last ranking check</dt><dd id="paperCycle">—</dd></div>
+                            <div><dt>Next ranking check</dt><dd id="paperNextCycle">—</dd></div>
+                        </dl>
+                    </article>
+                    <article class="paper-card paper-evaluation">
+                        <h2>Strategy evaluation</h2>
+                        <p id="paperPhase">—</p>
+                        <dl class="paper-status-list">
+                            <div><dt>Calendar days collected</dt><dd id="paperDays">—</dd></div>
+                            <div><dt>Trading days collected</dt><dd id="paperTradingDays">—</dd></div>
+                            <div><dt>Closed paper trades</dt><dd id="paperClosedTrades">—</dd></div>
+                            <div><dt>Strategy version</dt><dd id="paperStrategyVersion">—</dd></div>
+                            <div><dt>Last persisted evaluation</dt><dd id="paperLastEvaluation">—</dd></div>
+                        </dl>
+                        <p class="paper-shakeout">The first five complete observed trading dates are operations-only. Frozen 40–60+ future trading days and about 100 closed post-freeze trades are screening targets only—not evidence or a guarantee of profitability.</p>
+                        <p id="paperEvaluationWarning" class="paper-warning"></p>
+                        <p class="paper-data-warning" id="paperDataError"></p>
+                    </article>
+                </div>
+
+                <section class="paper-card paper-cohort" aria-labelledby="paperCohortTitle">
+                    <h2 id="paperCohortTitle">Frozen-cohort evaluation</h2>
+                    <p class="paper-cohort-status" id="paperCohortStatus" role="status" aria-live="polite">Operational shakeout — frozen-cohort metrics are not yet available.</p>
+                    <dl class="paper-status-list paper-cohort-metrics">
+                        <div><dt>Strategy net return</dt><dd id="paperCohortReturn">Not available</dd></div>
+                        <div><dt>Maximum drawdown</dt><dd id="paperCohortDrawdown">Not available</dd></div>
+                        <div><dt>Closed post-freeze trades / target</dt><dd id="paperCohortTrades">Not available</dd></div>
+                        <div><dt>Post-freeze turnover</dt><dd id="paperCohortTurnover">Not available</dd></div>
+                        <div><dt>Average exposure</dt><dd id="paperCohortAverageExposure">Not available</dd></div>
+                        <div><dt>Current exposure</dt><dd id="paperCohortCurrentExposure">Not available</dd></div>
+                        <div><dt>Cohort start</dt><dd id="paperCohortStart">Not available</dd></div>
+                        <div><dt>Cohort end</dt><dd id="paperCohortEnd">Not available</dd></div>
+                        <div><dt>Cohort modified?</dt><dd id="paperCohortModified">Not available</dd></div>
+                        <div><dt>Modification reason</dt><dd id="paperCohortModifiedReason">Not available</dd></div>
+                        <div><dt>Cash comparator return</dt><dd id="paperCashComparator">Not available</dd></div>
+                        <div><dt>Equal-weight comparator return</dt><dd id="paperEqualWeightComparator">Not available</dd></div>
+                        <div><dt>Equal-weight coverage</dt><dd id="paperEqualWeightCoverage">Not available</dd></div>
+                    </dl>
+                    <p class="paper-cohort-caution" id="paperCohortCaution" hidden></p>
+                    <p class="paper-note">Simulated frozen-period figures only. Missing values remain unavailable; screening targets do not establish profitability.</p>
+                </section>
+
+                <div class="paper-card">
+                    <div class="paper-section-heading">
+                        <div><h2>Watchlist</h2><p>Add or remove symbols; maximum 50 active symbols.</p></div>
+                        <span class="paper-count" id="paperWatchCount">0 / 50</span>
+                    </div>
+                    <form class="paper-watch-form" id="paperWatchForm">
+                        <label for="paperSymbol">Add symbol</label>
+                        <input id="paperSymbol" name="symbol" maxlength="10" list="paperSymbolOptions" autocomplete="off" aria-describedby="paperUniverseHelp" placeholder="Choose a symbol" required>
+                        <datalist id="paperSymbolOptions"></datalist>
+                        <button type="submit" class="paper-button" id="paperAddSymbol" disabled>Add symbol</button>
+                        <span class="paper-form-message" id="paperWatchMessage" role="status" aria-live="polite"></span>
+                    </form>
+                    <p class="paper-universe-help" id="paperUniverseHelp">Choose from the dated 50-stock S&amp;P-derived universe (as of 2026-12-23). This is a locally maintained derived corpus, not an official index file. Removed symbols can be added again.</p>
+                    <div class="paper-table-wrap">
+                        <table class="paper-table">
+                            <caption class="visually-hidden">Paper trading watchlist</caption>
+                            <thead><tr><th scope="col">Symbol</th><th scope="col">Last price</th><th scope="col">Last bar</th><th scope="col">Source</th><th scope="col">Universe status</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
+                            <tbody id="paperWatchlist"><tr><td colspan="6">No watchlist data yet.</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="paper-card">
+                    <h2>Open positions</h2>
+                    <div class="paper-table-wrap">
+                        <table class="paper-table">
+                            <caption class="visually-hidden">Open paper positions</caption>
+                            <thead><tr><th scope="col">Symbol</th><th scope="col">Quantity</th><th scope="col">Average entry</th><th scope="col">Market price</th><th scope="col">Unrealized P&amp;L</th><th scope="col">Estimated stop</th><th scope="col">Risk flags</th></tr></thead>
+                            <tbody id="paperPositions"><tr><td colspan="7">No open positions.</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="paper-card">
+                    <h2>Ranked signals &amp; decision reasons</h2>
+                    <div class="paper-table-wrap">
+                        <table class="paper-table">
+                            <caption class="visually-hidden">Latest ranked paper strategy signals</caption>
+                            <thead><tr><th scope="col">Rank</th><th scope="col">Symbol</th><th scope="col">Strength score</th><th scope="col">Signal</th><th scope="col">Risk flags</th><th scope="col">Why</th><th scope="col">Data as of</th></tr></thead>
+                            <tbody id="paperSignals"><tr><td colspan="7">No signals available.</td></tr></tbody>
+                        </table>
+                    </div>
+                    <p class="paper-note">Strength compares the 30-minute price change with recent price variation. It is not a risk rating or a chance of profit. Signals are not trade approval prompts.</p>
+                    <p class="paper-note" id="paperNotChecked">Not checked: news, earnings dates, company financials, live bid-ask spread, trading halts, stock splits, unscheduled market closures.</p>
+                </div>
+
+                <div class="paper-card">
+                    <h2>Recent paper trades &amp; cost assumptions</h2>
+                    <p class="paper-note">These are simulated buys and sells, not market trades received by the data feed. Fees and slippage shown below are the reported assumed costs; unavailable values are not estimated by this dashboard.</p>
+                    <div class="paper-table-wrap">
+                        <table class="paper-table">
+                            <caption class="visually-hidden">Recent simulated trades and assumed costs</caption>
+                            <thead><tr><th scope="col">Time</th><th scope="col">Symbol</th><th scope="col">Side</th><th scope="col">Quantity</th><th scope="col">Fill assumption</th><th scope="col">Fees</th><th scope="col">Slippage</th><th scope="col">Net P&amp;L</th></tr></thead>
+                            <tbody id="paperTrades"><tr><td colspan="8">No paper trades yet.</td></tr></tbody>
+                        </table>
+                    </div>
+                </div>
+                <p class="paper-updated" id="paperUpdated" aria-live="polite"></p>
+            </div>
+        </section>
         <div class="chat-area">
             <!-- Empty State -->
             <div class="empty-state" x-show="!hasMessages()">
@@ -385,7 +573,7 @@
     <script src="/static/utils.js?v=4"></script>
     <script src="/static/services.js?v=4"></script>
     <script src="/static/components.js?v=8"></script>
-    <script src="/static/main.js?v=4"></script>
+    <script src="/static/main.js?v=11"></script>
 
     <!-- Alpine.js and plugins -->
     <script src="https://cdn.jsdelivr.net/npm/@alpinejs/collapse@3.x.x/dist/cdn.min.js"></script>

@@ -1,0 +1,11 @@
+{
+  "name": "tickertalk-agents",
+  "displayName": "tickerTalk Agents",
+  "version": "1.0.0",
+  "description": "Orchestrator and specialist subagents for tickerTalk (Product Manager, Architecture, Backend, UI, Finance, Ranking & Risk, and Testing).",
+  "suggestedPrompts": [
+    "Use the orchestrator to design and implement a new tickerTalk feature",
+    "Review TickerTradeLab ranking and risk guardrails with Ranking and Risk and Finance",
+    "Audit layer boundaries and test coverage for recent tickerTalk changes"
+  ]
+}

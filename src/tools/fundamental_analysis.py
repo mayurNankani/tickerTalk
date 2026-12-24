@@ -4,8 +4,8 @@ Analyzes fundamental metrics including valuation, growth, financial health, and 
 """
 
 import yfinance as yf
-from typing import Dict, Any, List
-from .base import AnalysisTool, ToolResult, ResultStatus
+from typing import Dict, Any, List, Optional
+from .base import AnalysisTool, ToolResult, ResultStatus, is_finite
 
 
 class FundamentalAnalysis(AnalysisTool):
@@ -76,7 +76,8 @@ class FundamentalAnalysis(AnalysisTool):
             "earnings_quarterly_growth": info.get("earningsQuarterlyGrowth"),
             
             # Financial Health Metrics
-            "debt_to_equity": info.get("debtToEquity"),
+            # Yahoo reports this as a percentage (18.74 means 0.1874x)
+            "debt_to_equity": self._percent_to_ratio(info.get("debtToEquity")),
             "current_ratio": info.get("currentRatio"),
             "quick_ratio": info.get("quickRatio"),
             "total_cash": info.get("totalCash"),
@@ -99,6 +100,15 @@ class FundamentalAnalysis(AnalysisTool):
             "asset_turnover": info.get("assetTurnover"),
         }
     
+    @staticmethod
+    def _percent_to_ratio(value: Any) -> Optional[float]:
+        """Convert a percentage to a ratio; None when missing, non-finite or negative."""
+        try:
+            ratio = float(value) / 100
+        except (TypeError, ValueError):
+            return None
+        return ratio if is_finite(ratio) and ratio >= 0 else None
+
     def _fetch_news(self, stock: yf.Ticker) -> List[Dict[str, str]]:
         """Fetch recent news articles for the stock"""
         news_items = []

@@ -47,7 +47,7 @@ class ToolExecutor:
         import re as _re
         if _re.fullmatch(r'[A-Z0-9]{1,6}(\.[A-Z]{1,2})?', candidate):
             quote = self.repository.get_quote(candidate)
-            if quote.get("status") == "ok":
+            if quote.get("status") == "ok" and quote.get("data", {}).get("price") is not None:
                 data = quote.get("data", {})
                 return json.dumps({
                     "ticker": candidate,
@@ -133,11 +133,12 @@ class ToolExecutor:
                 "company_name": info.get("shortName") or info.get("longName") or ticker,
                 "price": _clean(fi.last_price),
                 "currency": info.get("currency", "USD"),
-                "pe_ratio": _clean(info.get("trailingPE") or info.get("forwardPE")),
+                "trailing_pe": _clean(info.get("trailingPE")),
+                "forward_pe": _clean(info.get("forwardPE")),
                 "market_cap": _clean(info.get("marketCap")),
                 "52w_high": _clean(fi.year_high),
                 "52w_low": _clean(fi.year_low),
-                "volume": _clean(fi.three_month_average_volume),
+                "avg_volume_3m": _clean(fi.three_month_average_volume),
                 "dividend_yield": _clean(info.get("dividendYield")),
                 "eps": _clean(info.get("trailingEps")),
             }

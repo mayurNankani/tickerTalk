@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import List
 from datetime import datetime
 import logging
+import math
 import yfinance as yf
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from core.models.market import MarketListItem, MarketOverview
@@ -15,7 +16,9 @@ logger = logging.getLogger(__name__)
 class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
     """Concrete adapter using yfinance for market screener data."""
 
-    # A liquid universe so we can compute movers/active reliably without Yahoo screener APIs.
+    SCREENER_COUNT = 15
+
+    # Fallback liquid universe used when Yahoo Finance screener APIs fail or return empty sections.
     UNIVERSE_SYMBOLS = [
         "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "BRK-B", "AVGO", "TSM",
         "SPY", "QQQ", "AMD", "JPM", "NFLX",
@@ -24,27 +27,123 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
     TOP_MARKET_CAP_SYMBOLS = [
         "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "BRK-B", "AVGO", "TSM",
     ]
-    
+
     def __init__(self):
         self.logger = logger
         self.request_timeout = 20  # seconds per request
-    
+
+    @staticmethod
+    def _to_float(value: object) -> float | None:
+        """Convert int/float/numeric string or Yahoo {'raw': ...} dict to a finite float."""
+        if isinstance(value, dict):
+            value = value.get("raw")
+        if value is None or isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float)):
+            num = float(value)
+        elif isinstance(value, str):
+            text = value.strip()
+            if not text:
+                return None
+            try:
+                num = float(text)
+            except ValueError:
+                return None
+        else:
+            return None
+        return num if math.isfinite(num) else None
+
+    def _parse_screener_quote(self, quote: object) -> MarketListItem | None:
+        """Normalize one raw Yahoo Finance screener quote into a MarketListItem."""
+        if not isinstance(quote, dict):
+            return None
+        symbol = str(quote.get("symbol") or "").strip().upper()
+        if not symbol:
+            return None
+
+        price = self._to_float(quote.get("regularMarketPrice"))
+        if price is None:
+            price = self._to_float(quote.get("price"))
+        if price is None or price <= 0:
+            return None
+
+        name = ""
+        for key in ("shortName", "longName", "displayName", "name"):
+            candidate = quote.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                name = candidate.strip()
+                break
+        if not name:
+            name = symbol
+
+        currency = str(quote.get("currency") or "USD").strip() or "USD"
+        prev_close = self._to_float(quote.get("regularMarketPreviousClose"))
+
+        change_percent = self._to_float(quote.get("regularMarketChangePercent"))
+        if change_percent is None:
+            if prev_close is not None and prev_close > 0:
+                change_percent = ((price - prev_close) / prev_close) * 100.0
+            else:
+                change_percent = 0.0
+
+        change_absolute = self._to_float(quote.get("regularMarketChange"))
+        if change_absolute is None and prev_close is not None and prev_close > 0:
+            change_absolute = price - prev_close
+
+        volume = self._to_float(quote.get("regularMarketVolume"))
+        if volume is None:
+            volume = self._to_float(quote.get("volume"))
+
+        market_cap = self._to_float(quote.get("marketCap"))
+        week_52_high = self._to_float(quote.get("fiftyTwoWeekHigh"))
+        week_52_low = self._to_float(quote.get("fiftyTwoWeekLow"))
+
+        return MarketListItem(
+            symbol=symbol,
+            name=name,
+            price=price,
+            currency=currency,
+            change_percent=change_percent,
+            change_absolute=change_absolute,
+            market_cap=market_cap,
+            volume=volume,
+            week_52_high=week_52_high,
+            week_52_low=week_52_low,
+        )
+
+    def _fetch_screener(self, screener_id: str) -> List[MarketListItem]:
+        """Fetch and normalize a predefined Yahoo Finance market screener."""
+        result = yf.screen(screener_id, count=self.SCREENER_COUNT)
+        if not isinstance(result, dict):
+            return []
+        quotes = result.get("quotes", [])
+        if not isinstance(quotes, list):
+            return []
+        items: List[MarketListItem] = []
+        for quote in quotes:
+            item = self._parse_screener_quote(quote)
+            if item is not None:
+                items.append(item)
+        return items
+
     def get_market_overview(self) -> MarketOverview:
         """
         Fetch comprehensive market overview using yfinance screeners.
-        Uses parallel execution with timeouts to prevent hanging.
-        
+        Uses parallel execution with timeouts to prevent hanging and falls back
+        lazily to the liquid universe for any empty sections.
+
         Returns:
             MarketOverview with all five sections (fails open on individual failures).
         """
         try:
-            with ThreadPoolExecutor(max_workers=2) as executor:
-                combined_symbols = list(dict.fromkeys(self.UNIVERSE_SYMBOLS + self.TOP_MARKET_CAP_SYMBOLS))
+            with ThreadPoolExecutor(max_workers=4) as executor:
                 futures = {
-                    'combined': executor.submit(self._fetch_snapshots, combined_symbols),
+                    'gainers': executor.submit(self._fetch_screener, 'day_gainers'),
+                    'losers': executor.submit(self._fetch_screener, 'day_losers'),
+                    'most_active': executor.submit(self._fetch_screener, 'most_actives'),
                     'indices': executor.submit(self._get_indices),
                 }
-                
+
                 raw_results = {}
                 for key, future in futures.items():
                     try:
@@ -53,23 +152,76 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
                         self.logger.warning(f"Timeout/error fetching {key}: {e}")
                         raw_results[key] = []
 
-            combined = raw_results.get('combined', [])
+            raw_gainers = raw_results.get('gainers', [])
+            raw_losers = raw_results.get('losers', [])
+            raw_active = raw_results.get('most_active', [])
             indices = raw_results.get('indices', [])
-            universe = [x for x in combined if x.symbol in self.UNIVERSE_SYMBOLS]
-            market_caps = [x for x in combined if x.symbol in self.TOP_MARKET_CAP_SYMBOLS]
 
-            movers = sorted(universe, key=lambda x: abs(x.change_percent), reverse=True)[:5]
-            gainers = sorted(universe, key=lambda x: x.change_percent or 0, reverse=True)[:5]
-            losers = sorted(universe, key=lambda x: x.change_percent)[:5]
-            most_active = sorted(universe, key=lambda x: x.volume or 0, reverse=True)[:5]
-            
+            gainers = sorted(
+                (x for x in raw_gainers if x.change_percent > 0),
+                key=lambda x: x.change_percent,
+                reverse=True,
+            )[:5]
+            losers = sorted(
+                (x for x in raw_losers if x.change_percent < 0),
+                key=lambda x: x.change_percent,
+            )[:5]
+            most_active = sorted(
+                raw_active,
+                key=lambda x: x.volume or 0,
+                reverse=True,
+            )[:5]
+
+            seen_symbols: set[str] = set()
+            combined_movers: List[MarketListItem] = []
+            for item in (*raw_gainers, *raw_losers, *raw_active):
+                if item.symbol not in seen_symbols:
+                    seen_symbols.add(item.symbol)
+                    combined_movers.append(item)
+            movers = sorted(
+                combined_movers,
+                key=lambda x: abs(x.change_percent),
+                reverse=True,
+            )[:5]
+
+            if not gainers or not losers or not most_active or not movers:
+                try:
+                    fallback_universe = self._fetch_snapshots(self.UNIVERSE_SYMBOLS)
+                except Exception as e:
+                    self.logger.warning(f"Error fetching fallback universe snapshots: {e}")
+                    fallback_universe = []
+
+                if not gainers:
+                    gainers = sorted(
+                        (x for x in fallback_universe if x.change_percent > 0),
+                        key=lambda x: x.change_percent,
+                        reverse=True,
+                    )[:5]
+                if not losers:
+                    losers = sorted(
+                        (x for x in fallback_universe if x.change_percent < 0),
+                        key=lambda x: x.change_percent,
+                    )[:5]
+                if not most_active:
+                    most_active = sorted(
+                        fallback_universe,
+                        key=lambda x: x.volume or 0,
+                        reverse=True,
+                    )[:5]
+                if not movers:
+                    movers = sorted(
+                        fallback_universe,
+                        key=lambda x: abs(x.change_percent),
+                        reverse=True,
+                    )[:5]
+
             return MarketOverview(
                 movers=movers,
                 gainers=gainers,
                 losers=losers,
                 most_active=most_active,
                 indices=indices,
-                timestamp=datetime.utcnow()
+                timestamp=datetime.utcnow(),
             )
         except Exception as e:
             self.logger.error(f"Error fetching market overview: {e}")
@@ -80,7 +232,7 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
                 losers=[],
                 most_active=[],
                 indices=[],
-                timestamp=datetime.utcnow()
+                timestamp=datetime.utcnow(),
             )
     
     def _fetch_snapshots(self, symbols: List[str]) -> List[MarketListItem]:
