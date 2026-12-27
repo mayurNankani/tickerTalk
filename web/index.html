@@ -9,7 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     
-    <link rel="stylesheet" href="/static/style.css?v=24">
+    <link rel="stylesheet" href="/static/style.css?v=25">
 </head>
 <body>
     <header x-data="themeToggle()">
@@ -288,6 +288,7 @@
                 <h2>Welcome to TickerTalk</h2>
                 <p>Real-time stock analysis powered by AI. Ask about any company.</p>
                 <div class="example-chips">
+                    <button type="button" class="example-chip" @click="sendMessage('How\'s the market doing today?')">How's the market doing today?</button>
                     <button class="example-chip" @click="sendMessage('Analyse Apple')">Analyse Apple</button>
                     <button class="example-chip" @click="sendMessage('How is Tesla doing?')">How is Tesla doing?</button>
                     <button class="example-chip" @click="sendMessage('Give me a NVIDIA report')">Give me a NVIDIA report</button>
@@ -651,8 +652,8 @@
     </script>
     <script src="/static/utils.js?v=4"></script>
     <script src="/static/services.js?v=5"></script>
-    <script src="/static/components.js?v=15"></script>
-    <script src="/static/main.js?v=21"></script>
+    <script src="/static/components.js?v=17"></script>
+    <script src="/static/main.js?v=22"></script>
 
     <!-- Alpine.js and plugins -->
     <script src="https://cdn.jsdelivr.net/npm/@alpinejs/collapse@3.x.x/dist/cdn.min.js"></script>

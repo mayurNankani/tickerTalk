@@ -146,6 +146,82 @@ class FinnhubNewsAgent(DataFetcher):
         
         return articles
     
+    def fetch_general_market_news(
+        self,
+        max_items: int = 5,
+        category: str = "general",
+        timeout: float = 3.0,
+    ) -> ToolResult:
+        """
+        Fetch general market news headlines from Finnhub (`GET /news?category=general`).
+
+        Args:
+            max_items: Maximum number of articles to return
+            category: Finnhub news category (default: 'general')
+            timeout: HTTP timeout in seconds
+
+        Returns:
+            ToolResult containing general market news articles
+        """
+        if not self.api_key:
+            return ToolResult(
+                status=ResultStatus.ERROR,
+                error="Finnhub API key not configured. Set FINNHUB_API_KEY environment variable.",
+                data={'news': []}
+            )
+
+        try:
+            url = f"{self.BASE_URL}/news"
+            params = {
+                'category': (category or 'general').strip() or 'general',
+                'token': self.api_key,
+            }
+            response = requests.get(url, params=params, timeout=timeout)
+            response.raise_for_status()
+
+            news_data = response.json()
+            if not news_data or not isinstance(news_data, list):
+                return ToolResult(
+                    status=ResultStatus.NO_DATA,
+                    data={'news': []},
+                    error="No general market news articles found"
+                )
+
+            valid_items = [
+                item for item in news_data
+                if isinstance(item, dict) and item.get('headline') and item.get('url')
+            ]
+            news_articles = self._extract_articles(valid_items, max_items)
+            if not news_articles:
+                return ToolResult(
+                    status=ResultStatus.NO_DATA,
+                    data={'news': []},
+                    error="No general market news articles found"
+                )
+
+            return ToolResult(
+                status=ResultStatus.SUCCESS,
+                data={'news': news_articles},
+                metadata={
+                    'source': 'finnhub',
+                    'category': params['category'],
+                }
+            )
+        except requests.exceptions.RequestException as e:
+            self.logger.error(f"HTTP error fetching Finnhub general market news: {e}")
+            return ToolResult(
+                status=ResultStatus.ERROR,
+                error=f"Failed to fetch general market news: {str(e)}",
+                data={'news': []}
+            )
+        except Exception as e:
+            self.logger.error(f"Error fetching Finnhub general market news: {e}")
+            return ToolResult(
+                status=ResultStatus.ERROR,
+                error=f"Failed to fetch general market news: {str(e)}",
+                data={'news': []}
+            )
+
     def analyze(self, ticker: str, **kwargs) -> ToolResult:
         """
         Legacy method for backward compatibility with AnalysisTool interface.

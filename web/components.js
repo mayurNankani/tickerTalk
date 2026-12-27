@@ -27,6 +27,28 @@ const INDEX_SUGGESTIONS = [
     { symbol: '^GSPTSE', name: 'TSX' }
 ];
 
+function renderMarketPulseReplyHtml(content) {
+    const raw = String(content || '').trim();
+    if (!raw) return '';
+
+    const citationMatch = raw.match(/<div\s+class=["']citations["'][^>]*>[\s\S]*$/i);
+    const mainRaw = citationMatch ? raw.slice(0, citationMatch.index).trim() : raw;
+    const citationsHtml = citationMatch ? citationMatch[0] : '';
+
+    const withLinks = mainRaw.replace(
+        /\[([^\]]+)\]\((https?:\/\/[^\s)<>"']+)\)/g,
+        (_, text, url) => `<a href="${url}" target="_blank" rel="noopener">${text}</a>`
+    );
+    const mainHtml = (typeof processMarkdown === 'function'
+        ? processMarkdown(withLinks)
+        : withLinks)
+        .replace(/(<(?:ul|ol)>)\s*<br\s*\/?>/gi, '$1')
+        .replace(/<br\s*\/?>\s*(<\/(?:ul|ol)>)/gi, '$1')
+        .replace(/(<\/li>)\s*<br\s*\/?>\s*(<li>)/gi, '$1$2');
+
+    return `${mainHtml}${citationsHtml}`;
+}
+
 // ===================================================================
 // Chat Interface Component
 // ===================================================================
@@ -288,6 +310,17 @@ Alpine.data('chatInterface', () => ({
                 try { initCollapsibles(); } catch (e) { console.warn('initCollapsibles failed', e); }
                 this.scrollToBottom();
             });
+        } else if (data.market_pulse_html) {
+            this.chatHistory.push({
+                role: 'assistant',
+                content: data.reply || '',
+                marketPulseHtml: data.market_pulse_html,
+                isMarketPulse: true,
+                toolUpdates: data.tool_updates || [],
+                analyzeTicker: ''
+            });
+            this.$nextTick(() => this.scrollToBottom());
+            return;
         }
         
         // Add conversational reply if present
@@ -335,6 +368,24 @@ Alpine.data('chatInterface', () => ({
     },
     
     formatMessage(msg) {
+        if (msg && msg.marketPulseHtml) {
+            const replyHtml = renderMarketPulseReplyHtml(msg.content);
+            const replyBlock = replyHtml
+                ? `<div class="market-pulse-reply">${replyHtml}</div>`
+                : '';
+            return `
+                <div class="message">
+                    <div class="avatar agent-avatar">T</div>
+                    <div class="message-body">
+                        <div class="message-label">TickerTalk</div>
+                        <div class="message-content agent market-pulse-message">
+                            ${msg.marketPulseHtml}
+                            ${replyBlock}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
         return formatMessage(msg.role, msg.content);
     },
     
@@ -827,7 +878,7 @@ Alpine.data('stockChart', (ticker) => ({
     chartId: `chart_${ticker}_${Date.now()}`,
     visible: false,
     loading: false,
-    currentPeriod: '1mo',
+    currentPeriod: '1d',
     chartInstance: null,
     
     init() {
@@ -857,7 +908,7 @@ Alpine.data('stockChart', (ticker) => ({
             const data = await fetchPriceHistory(this.ticker, period);
             
             if (data && data.dates && data.prices) {
-                this.renderChart(data.dates, data.prices, period);
+                this.renderChart(data.dates, data.prices, period, data.volumes || []);
             }
         } catch (err) {
             console.error('Error loading chart:', err);
@@ -866,7 +917,7 @@ Alpine.data('stockChart', (ticker) => ({
         }
     },
     
-    renderChart(dates, prices, period) {
+    renderChart(dates, prices, period, volumes = []) {
         const canvasId = `canvas_${this.chartId}`;
         const canvas = document.getElementById(canvasId);
         if (!canvas) return;
@@ -886,23 +937,117 @@ Alpine.data('stockChart', (ticker) => ({
         const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
         const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
         const tickColor = isDark ? '#64748b' : '#94a3b8';
-        const color = prices[prices.length - 1] >= prices[0] ? '#10b981' : '#ef4444';
+        const trendPositive = prices[prices.length - 1] >= prices[0];
+        const color = trendPositive ? '#10b981' : '#ef4444';
+        const safeVolumes = Array.isArray(volumes)
+            ? dates.map((_, idx) => {
+                const v = idx < volumes.length ? Number(volumes[idx]) : NaN;
+                return Number.isFinite(v) && v >= 0 ? v : null;
+            })
+            : [];
+        const positiveVolumes = safeVolumes.filter(v => typeof v === 'number' && v > 0);
+        const hasVolume = positiveVolumes.length > 0;
+        const maxVolume = hasVolume ? Math.max(...positiveVolumes) : 0;
+
+        const formatVol = (val) => {
+            const num = Number(val);
+            if (!Number.isFinite(num) || num < 0) return '—';
+            if (num >= 1e9) return `${(num / 1e9).toFixed(2)}B`;
+            if (num >= 1e6) return `${(num / 1e6).toFixed(2)}M`;
+            if (num >= 1e3) return `${(num / 1e3).toFixed(1)}K`;
+            return Math.round(num).toLocaleString();
+        };
+
+        const datasets = [{
+            type: 'line',
+            label: hasVolume ? 'Price' : '',
+            data: prices,
+            yAxisID: 'y',
+            order: 1,
+            borderColor: color,
+            backgroundColor: color + '18',
+            borderWidth: 2,
+            fill: true,
+            tension: 0.4,
+            pointRadius: period === '1d' ? 2 : 0,
+            pointHoverRadius: 5
+        }];
+
+        if (hasVolume) {
+            const upBar = isDark ? 'rgba(16, 185, 129, 0.34)' : 'rgba(16, 185, 129, 0.28)';
+            const downBar = isDark ? 'rgba(239, 68, 68, 0.34)' : 'rgba(239, 68, 68, 0.28)';
+            const volColors = safeVolumes.map((_, idx) => {
+                const curr = Number(prices[idx]);
+                const prev = idx > 0 ? Number(prices[idx - 1]) : NaN;
+                if (Number.isFinite(curr) && Number.isFinite(prev)) {
+                    return curr >= prev ? upBar : downBar;
+                }
+                return trendPositive ? upBar : downBar;
+            });
+            datasets.push({
+                type: 'bar',
+                label: 'Volume',
+                data: safeVolumes,
+                yAxisID: 'yVolume',
+                isVolumeBar: true,
+                backgroundColor: volColors,
+                borderColor: volColors,
+                borderWidth: 0,
+                borderRadius: 2,
+                barPercentage: 0.78,
+                categoryPercentage: 0.88,
+                maxBarThickness: 18,
+                order: 2
+            });
+        }
+
+        const validPrices = prices.filter(p => typeof p === 'number' && Number.isFinite(p));
+        const yScale = {
+            position: 'left',
+            beginAtZero: false,
+            grid: { color: gridColor },
+            ticks: {
+                color: tickColor,
+                callback: (value) => '$' + Number(value).toFixed(2)
+            }
+        };
+        if (hasVolume && validPrices.length > 0) {
+            const minP = Math.min(...validPrices);
+            const maxP = Math.max(...validPrices);
+            const range = maxP - minP;
+            yScale.suggestedMin = Math.max(0, minP - (range > 0 ? range * 0.30 : Math.max(Math.abs(minP) * 0.01, 0.5)));
+            yScale.suggestedMax = maxP + (range > 0 ? range * 0.06 : Math.max(Math.abs(maxP) * 0.005, 0.25));
+        }
+
+        const scales = {
+            y: yScale,
+            x: {
+                grid: { color: gridColor },
+                ticks: {
+                    color: tickColor,
+                    maxRotation: 45,
+                    minRotation: 45,
+                    maxTicksLimit: period === '1d' ? 10 : (period === '5d' ? 5 : 8)
+                }
+            }
+        };
+        if (hasVolume) {
+            scales.yVolume = {
+                type: 'linear',
+                position: 'right',
+                display: false,
+                beginAtZero: true,
+                min: 0,
+                max: maxVolume * 4.4,
+                grid: { display: false }
+            };
+        }
         
         this.chartInstance = new Chart(ctx, {
             type: 'line',
             data: {
                 labels: dates,
-                datasets: [{
-                    label: '',
-                    data: prices,
-                    borderColor: color,
-                    backgroundColor: color + '18',
-                    borderWidth: 2,
-                    fill: true,
-                    tension: 0.4,
-                    pointRadius: period === '1d' ? 2 : 0,
-                    pointHoverRadius: 5
-                }]
+                datasets
             },
             options: {
                 responsive: true,
@@ -918,29 +1063,18 @@ Alpine.data('stockChart', (ticker) => ({
                         borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
                         borderWidth: 1,
                         callbacks: {
-                            label: (context) => '$' + context.parsed.y.toFixed(2)
+                            label: (context) => {
+                                const y = context.parsed && context.parsed.y;
+                                if (y == null) return '';
+                                if (context.dataset && context.dataset.isVolumeBar) {
+                                    return 'Volume: ' + formatVol(y);
+                                }
+                                return (hasVolume ? 'Price: ' : '') + '$' + Number(y).toFixed(2);
+                            }
                         }
                     }
                 },
-                scales: {
-                    y: {
-                        beginAtZero: false,
-                        grid: { color: gridColor },
-                        ticks: {
-                            color: tickColor,
-                            callback: (value) => '$' + value.toFixed(2)
-                        }
-                    },
-                    x: {
-                        grid: { color: gridColor },
-                        ticks: {
-                            color: tickColor,
-                            maxRotation: 45,
-                            minRotation: 45,
-                            maxTicksLimit: period === '1d' ? 10 : (period === '5d' ? 5 : 8)
-                        }
-                    }
-                }
+                scales
             }
         });
         

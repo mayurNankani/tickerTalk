@@ -146,9 +146,9 @@ def init_api_routes(stock_service: StockAnalysisService, llm_service=None):
 
     @api_bp.route('/price-history', methods=['GET'])
     def get_price_history():
-        """Fetch price history for chart rendering"""
+        """Fetch price and volume history for chart rendering"""
         ticker = request.args.get('ticker', '')
-        period = request.args.get('period', '1mo')
+        period = request.args.get('period', '1d')
 
         if not ticker:
             return jsonify({'error': 'Ticker is required'}), 400

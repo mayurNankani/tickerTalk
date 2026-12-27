@@ -91,28 +91,36 @@ def init_stock_routes(agent_service: AgentService, **_kwargs):
         # to avoid injecting large HTML blobs back from the browser.
         conv_history: list = session.get('conversation_history', [])
         last_analyzed_ticker: str = session.get('last_analyzed_ticker', '')
+        active_scope: str = session.get('active_scope', '')
 
         result = agent_service.run(
             user_message=user_message,
             conversation_history=conv_history,
             model_key=model_key,
             last_analyzed_ticker=last_analyzed_ticker,
+            active_scope=active_scope,
         )
 
         reply: str = result.get('reply', '')
         tool_updates: list = result.get('tool_updates', [])
         analysis_html: str = result.get('analysis_html', '')
+        market_pulse_html: str = result.get('market_pulse_html', '')
 
-        # Persist conversation in session (plain text only), skipping transient
-        # error/fallback turns so models never mimic past errors in later turns.
-        if analysis_html or not is_transient_error_reply(reply):
+        # Persist conversation in session (plain text only — never store HTML cards),
+        # skipping transient error/fallback turns so models never mimic past errors.
+        if analysis_html or market_pulse_html or not is_transient_error_reply(reply):
             conv_history.append({'role': 'user', 'content': user_message})
             conv_history.append({'role': 'assistant', 'content': reply})
             # Keep last 20 turns to avoid session growth
             session['conversation_history'] = conv_history[-20:]
 
+        returned_scope = (result.get('active_scope') or '').strip().lower()
+        if returned_scope in ('market', 'stock'):
+            session['active_scope'] = returned_scope
+
+        # Preserve last_analyzed_ticker unchanged during market-level turns.
         resolved_ticker = (result.get('last_analyzed_ticker') or '').upper().strip()
-        if resolved_ticker:
+        if resolved_ticker and returned_scope != 'market':
             session['last_analyzed_ticker'] = resolved_ticker
 
         session.modified = True
@@ -123,18 +131,27 @@ def init_stock_routes(agent_service: AgentService, **_kwargs):
         }
         if analysis_html:
             response_payload['analysis_html'] = analysis_html
+        if market_pulse_html:
+            response_payload['market_pulse_html'] = market_pulse_html
 
         analyze_ticker = (result.get('analyze_ticker') or '').upper().strip()
-        if analyze_ticker and not analysis_html and not analyze_ticker.startswith('^'):
+        if (
+            analyze_ticker
+            and not analysis_html
+            and not market_pulse_html
+            and returned_scope != 'market'
+            and not analyze_ticker.startswith('^')
+        ):
             response_payload['analyze_ticker'] = analyze_ticker
 
         return jsonify(response_payload)
 
     @stock_bp.route('/chat/reset', methods=['POST'])
     def reset_chat():
-        """Clear server-side conversation history and active ticker context."""
+        """Clear server-side conversation history, active ticker, and scope context."""
         session.pop('conversation_history', None)
         session.pop('last_analyzed_ticker', None)
+        session.pop('active_scope', None)
         session.modified = True
         return jsonify({'status': 'ok'})
 

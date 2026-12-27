@@ -502,19 +502,36 @@ class TestStockAnalysisServiceTechnicalIntegration:
             },
         }
 
+        repo.get_price_history.return_value = {
+            "dates": ["2026-01-02 09:30", "2026-01-02 09:35"],
+            "prices": [209.5, 210.0],
+            "volumes": [520_000, 610_000],
+        }
         analysis = svc.get_analysis("AAPL", "Apple Inc.")
 
         assert analysis.technical_report == report_dict
         assert analysis.recommendations["technical_report"] == report_dict
         assert analysis.recommendations["technical_brief"] == brief_dict
 
-        # Must slice 1mo chart directly from cached 2y candles with ZERO duplicate 1mo fetch
-        repo.get_price_history.assert_not_called()
-        dates = analysis.price_history["dates"]
-        prices = analysis.price_history["prices"]
+        # Default chart period is 1d with volumes included
+        repo.get_price_history.assert_called_once_with("AAPL", period="1d")
+        assert analysis.price_history["period"] == "1d"
+        assert analysis.price_history["dates"] == ["2026-01-02 09:30", "2026-01-02 09:35"]
+        assert analysis.price_history["prices"] == [209.5, 210.0]
+        assert analysis.price_history["volumes"] == [520_000, 610_000]
+
+        # When 1d intraday history is empty, falls back to slicing 1mo (with volumes) from cached 2y candles
+        repo.get_price_history.reset_mock()
+        repo.get_price_history.return_value = {"dates": [], "prices": [], "volumes": []}
+        fallback_analysis = svc.get_analysis("AAPL", "Apple Inc.")
+        repo.get_price_history.assert_called_once_with("AAPL", period="1d")
+        dates = fallback_analysis.price_history["dates"]
+        prices = fallback_analysis.price_history["prices"]
+        volumes = fallback_analysis.price_history["volumes"]
+        assert fallback_analysis.price_history["period"] == "1mo"
         assert len(dates) >= 15
         assert len(dates) <= 25
-        assert len(dates) == len(prices)
+        assert len(dates) == len(prices) == len(volumes)
         assert dates == sorted(dates)
         assert dates[-1] == aapl_2y.candles[-1].timestamp.strftime("%Y-%m-%d")
 

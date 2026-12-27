@@ -152,6 +152,35 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "get_market_pulse",
+            "description": (
+                "Get a live US broad market pulse: market session status, major US indices "
+                "(S&P 500, Nasdaq, Dow Jones, Russell 2000), VIX volatility and 10Y Treasury yield, "
+                "intraday pace-adjusted ETF volume (SPY/QQQ/IWM), 11-sector breadth and leaders/laggards, "
+                "4-pillar market regime posture (Risk-On / Cautious / Risk-Off), and top market headlines. "
+                "Use for general US market questions like 'How's the market doing?', 'What is today's trading volume?', "
+                "'Which sectors are leading or lagging?', or 'Is it a good day to long or short the market?'."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "focus": {
+                        "type": "string",
+                        "enum": ["pulse", "volume", "posture", "sectors"],
+                        "description": (
+                            "Focus area matching the user's question: 'pulse' for overall market update, "
+                            "'volume' for trading volume/participation, 'posture' for buy/long/short/bullish/bearish "
+                            "regime framing, or 'sectors' for sector leadership and breadth."
+                        ),
+                    }
+                },
+                "required": [],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "web_search",
             "description": (
                 "Search the web for real-time information about a stock or company. "

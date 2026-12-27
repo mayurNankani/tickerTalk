@@ -260,7 +260,7 @@ def test_company_description_css_and_cache_buster_present():
 
     assert ".stock-company-desc" in style_css
     assert ".company-desc-toggle" in style_css
-    assert "/static/style.css?v=24" in index_html
+    assert "/static/style.css?v=25" in index_html
 
 
 class TestOptionAAnalysisCard:
@@ -290,19 +290,19 @@ class TestOptionAAnalysisCard:
         assert "display:none" not in chart_attrs.replace(" ", "").lower()
         assert 'data-auto-init="true"' in chart_attrs
         assert 'data-ticker="AAPL"' in chart_attrs
-        assert 'data-default-period="1mo"' in chart_attrs
+        assert 'data-default-period="1d"' in chart_attrs
 
         payload_match = re.search(r'data-initial-chart="([^"]+)"', chart_attrs)
         assert payload_match is not None
         decoded = json.loads(html.unescape(payload_match.group(1)))
         assert decoded == {
-            "period": "1mo",
+            "period": "1d",
             "dates": ["2026-01-01", xss_date],
             "prices": [190.0, 200.5],
         }
 
         for period in ("1d", "5d", "1mo", "3mo", "6mo", "1y"):
-            expected_class = "period-btn active" if period == "1mo" else "period-btn"
+            expected_class = "period-btn active" if period == "1d" else "period-btn"
             assert (
                 f'class="{expected_class}" data-period="{period}" data-ticker="AAPL" data-chart-id="{chart_id}"'
                 in rendered
@@ -502,6 +502,9 @@ def test_option_a_frontend_js_css_wiring_and_cache_busters():
     assert "window.initAnalysisCards" in main_js
     assert "window.chartInstances" in main_js
     assert "data-initial-chart" in main_js
+    assert "yVolume" in main_js
+    assert "isVolumeBar" in main_js
+    assert "formatChartVolume" in main_js
 
     assert "initAnalysisCards()" in components_js
 
@@ -516,9 +519,9 @@ def test_option_a_frontend_js_css_wiring_and_cache_busters():
     ):
         assert selector in style_css
 
-    assert "/static/style.css?v=24" in index_html
-    assert "/static/components.js?v=15" in index_html
-    assert "/static/main.js?v=21" in index_html
+    assert "/static/style.css?v=25" in index_html
+    assert "/static/components.js?v=17" in index_html
+    assert "/static/main.js?v=22" in index_html
     assert "getLabelForValue" in main_js
     assert "toggle-company-desc" in main_js
     assert "height: 220px !important;" not in style_css

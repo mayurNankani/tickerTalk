@@ -23,7 +23,14 @@ from adapters.news.finnhub_adapter import FinnhubNewsAdapter
 _web_dir = os.path.abspath(os.path.dirname(__file__) + '/..')
 if _web_dir not in sys.path:
     sys.path.insert(0, _web_dir)
-from utils.cache import quote_cache, news_cache, history_cache, ohlcv_cache, benchmark_cache
+from utils.cache import (
+    quote_cache,
+    news_cache,
+    history_cache,
+    ohlcv_cache,
+    benchmark_cache,
+    market_news_cache,
+)
 
 
 class IStockRepository(ABC):
@@ -150,9 +157,81 @@ class StockRepository(IStockRepository):
         result = {"news": serialized}
         news_cache.set(key, result)
         return result
+
+    def get_market_news(self, limit: int = 3) -> List[Dict[str, str]]:
+        """Get top general US market headlines (Finnhub primary, DuckDuckGo fallback, cached)."""
+        safe_limit = max(1, min(10, int(limit or 3)))
+        key = f"market_news:{safe_limit}"
+        cached = market_news_cache.get(key)
+        if cached is not None:
+            return cached
+
+        headlines: List[Dict[str, str]] = []
+
+        # 1. Finnhub general market news when FINNHUB_API_KEY is configured
+        api_key = (
+            getattr(getattr(self.news_adapter, "_agent", None), "api_key", "")
+            or os.getenv("FINNHUB_API_KEY", "")
+        ).strip()
+        if api_key and hasattr(self.news_adapter, "get_market_news"):
+            try:
+                articles = self.news_adapter.get_market_news(
+                    limit=max(safe_limit, 5),
+                    category="general",
+                    timeout=3.0,
+                )
+                for art in articles or []:
+                    hl = (getattr(art, "headline", "") or "").strip()
+                    url = (getattr(art, "url", "") or "").strip()
+                    if not hl or not url:
+                        continue
+                    pub = getattr(art, "published_at", None)
+                    pub_str = pub.strftime("%Y-%m-%d %H:%M") if isinstance(pub, datetime) else ""
+                    headlines.append({
+                        "headline": hl,
+                        "url": url,
+                        "source": (getattr(art, "source", "") or "Finnhub").strip(),
+                        "published_at": pub_str,
+                    })
+                    if len(headlines) >= safe_limit:
+                        break
+            except Exception:
+                headlines = []
+
+        # 2. DuckDuckGo fallback when Finnhub key is absent or returns empty
+        if not headlines:
+            try:
+                from src.tools.web_search import ddg_search
+
+                results = ddg_search(
+                    "US stock market today S&P 500 Nasdaq news",
+                    max_results=safe_limit,
+                    timeout=3,
+                )
+                for item in results or []:
+                    if not isinstance(item, dict):
+                        continue
+                    hl = (item.get("title") or "").strip()
+                    url = (item.get("url") or "").strip()
+                    if not hl or not url:
+                        continue
+                    headlines.append({
+                        "headline": hl,
+                        "url": url,
+                        "source": "Web",
+                        "published_at": "",
+                    })
+                    if len(headlines) >= safe_limit:
+                        break
+            except Exception:
+                headlines = []
+
+        if headlines:
+            market_news_cache.set(key, headlines)
+        return headlines
     
-    def get_price_history(self, ticker: str, period: str = '1mo') -> Dict[str, List]:
-        """Fetch historical price data (simplified adapter-backed, cached)."""
+    def get_price_history(self, ticker: str, period: str = '1d') -> Dict[str, List]:
+        """Fetch historical price and volume data (adapter-backed, cached)."""
         key = f"history:{ticker}:{period}"
         cached = history_cache.get(key)
         if cached is not None:
@@ -160,6 +239,7 @@ class StockRepository(IStockRepository):
         history = self.market_data.get_price_history(ticker, period)
         dates = []
         prices = []
+        volumes = []
         for candle in history.candles:
             try:
                 close = float(candle.close)
@@ -175,7 +255,18 @@ class StockRepository(IStockRepository):
                 dates.append(candle.timestamp.strftime('%Y-%m-%d'))
             prices.append(round(close, 2))
 
-        result = {"dates": dates, "prices": prices}
+            raw_vol = getattr(candle, 'volume', None)
+            vol_val = None
+            if raw_vol is not None:
+                try:
+                    numeric_vol = float(raw_vol)
+                    if math.isfinite(numeric_vol) and numeric_vol >= 0:
+                        vol_val = int(round(numeric_vol))
+                except (TypeError, ValueError):
+                    vol_val = None
+            volumes.append(vol_val)
+
+        result = {"dates": dates, "prices": prices, "volumes": volumes}
         history_cache.set(key, result)
         return result
 

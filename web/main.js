@@ -630,6 +630,30 @@
             }
         }
 
+        function formatChartVolume(value) {
+            const num = Number(value);
+            if (!Number.isFinite(num) || num < 0) return '—';
+            if (num >= 1e9) return `${(num / 1e9).toFixed(2)}B`;
+            if (num >= 1e6) return `${(num / 1e6).toFixed(2)}M`;
+            if (num >= 1e3) return `${(num / 1e3).toFixed(1)}K`;
+            return Math.round(num).toLocaleString();
+        }
+
+        function sanitizeVolumesArray(rawVolumes, targetLength) {
+            if (!Array.isArray(rawVolumes) || targetLength <= 0) return [];
+            const out = new Array(targetLength).fill(null);
+            const len = Math.min(rawVolumes.length, targetLength);
+            for (let i = 0; i < len; i++) {
+                const raw = rawVolumes[i];
+                if (raw == null || raw === '') continue;
+                const v = Number(raw);
+                if (Number.isFinite(v) && v >= 0) {
+                    out[i] = v;
+                }
+            }
+            return out;
+        }
+
         function readInitialChartData(chartDiv) {
             if (!chartDiv) return null;
             let raw = typeof chartDiv.getAttribute === 'function'
@@ -647,20 +671,28 @@
                 }
                 const len = Math.min(parsed.dates.length, parsed.prices.length);
                 if (len === 0) return null;
+                const rawVols = Array.isArray(parsed.volumes) ? parsed.volumes : null;
                 const safeDates = [];
                 const safePrices = [];
+                const safeVolumes = [];
                 for (let i = 0; i < len; i++) {
                     const d = parsed.dates[i];
                     const p = Number(parsed.prices[i]);
                     if (!Number.isFinite(p)) continue;
                     safeDates.push(d == null ? '' : String(d));
                     safePrices.push(p);
+                    if (rawVols) {
+                        const rv = i < rawVols.length ? rawVols[i] : null;
+                        const nv = rv == null || rv === '' ? NaN : Number(rv);
+                        safeVolumes.push(Number.isFinite(nv) && nv >= 0 ? nv : null);
+                    }
                 }
                 if (safeDates.length === 0) return null;
                 return {
-                    period: parsed.period || chartDiv.getAttribute('data-default-period') || '1mo',
+                    period: parsed.period || chartDiv.getAttribute('data-default-period') || '1d',
                     dates: safeDates,
                     prices: safePrices,
+                    volumes: rawVols ? safeVolumes : [],
                     levels: sanitizeChartLevels(parsed.levels)
                 };
             } catch (e) {
@@ -677,22 +709,25 @@
             if (initial) {
                 const prev = chartOverlayState.get(chartId) || {};
                 const levels = initial.levels || prev.levels || null;
+                const initialPeriod = initial.period || '1d';
+                const initialVolumes = Array.isArray(initial.volumes) ? initial.volumes : [];
                 chartOverlayState.set(chartId, {
                     dates: initial.dates,
                     prices: initial.prices,
-                    period: initial.period || '1mo',
+                    volumes: initialVolumes,
+                    period: initialPeriod,
                     levels,
                     showLevels: Boolean(prev.showLevels)
                 });
                 if (levels) {
                     ensureLevelsToggleButton(chartDiv, levels);
                 }
-                renderChart(chartId, initial.dates, initial.prices, initial.period || '1mo', 0);
+                renderChart(chartId, initial.dates, initial.prices, initialPeriod, 0, initialVolumes);
                 return;
             }
 
             const ticker = chartDiv.getAttribute('data-ticker');
-            const defaultPeriod = chartDiv.getAttribute('data-default-period') || '1mo';
+            const defaultPeriod = chartDiv.getAttribute('data-default-period') || '1d';
             if (!ticker) return;
 
             const scope = (chartDiv.closest && (chartDiv.closest('.chart-section') || chartDiv.closest('.stock-card'))) || chartDiv;
@@ -892,24 +927,27 @@
                     if (initial) {
                         const prev = chartOverlayState.get(chartId) || {};
                         const levels = initial.levels || prev.levels || null;
+                        const initialPeriod = initial.period || '1d';
+                        const initialVolumes = Array.isArray(initial.volumes) ? initial.volumes : [];
                         chartOverlayState.set(chartId, {
                             dates: initial.dates,
                             prices: initial.prices,
-                            period: initial.period || '1mo',
+                            volumes: initialVolumes,
+                            period: initialPeriod,
                             levels,
                             showLevels: Boolean(prev.showLevels)
                         });
                         if (levels) {
                             ensureLevelsToggleButton(chartDiv, levels);
                         }
-                        renderChart(chartId, initial.dates, initial.prices, initial.period || '1mo', 0);
+                        renderChart(chartId, initial.dates, initial.prices, initialPeriod, 0, initialVolumes);
                     } else {
                         const scope = (chartDiv.closest && (chartDiv.closest('.chart-section') || chartDiv.closest('.stock-card'))) || chartDiv;
                         const defaultBtn = scope.querySelector(`.period-btn.active[data-chart-id="${chartId}"]`)
-                            || scope.querySelector(`.period-btn[data-chart-id="${chartId}"][data-period="1mo"]`)
+                            || scope.querySelector(`.period-btn[data-chart-id="${chartId}"][data-period="1d"]`)
                             || chartDiv.querySelector('.period-btn.active')
-                            || chartDiv.querySelector('.period-btn[data-period="1mo"]');
-                        const period = (defaultBtn && defaultBtn.getAttribute('data-period')) || chartDiv.getAttribute('data-default-period') || '1mo';
+                            || chartDiv.querySelector('.period-btn[data-period="1d"]');
+                        const period = (defaultBtn && defaultBtn.getAttribute('data-period')) || chartDiv.getAttribute('data-default-period') || '1d';
                         await loadChartData(chartId, ticker, period, defaultBtn);
                     }
                 }
@@ -932,7 +970,8 @@
                     entry = {
                         dates: initial.dates,
                         prices: initial.prices,
-                        period: initial.period || '1mo',
+                        volumes: Array.isArray(initial.volumes) ? initial.volumes : [],
+                        period: initial.period || '1d',
                         levels: initial.levels,
                         showLevels: false
                     };
@@ -951,7 +990,7 @@
             }
 
             if (Array.isArray(entry.dates) && Array.isArray(entry.prices) && entry.dates.length > 0) {
-                renderChart(chartId, entry.dates, entry.prices, entry.period || '1mo', 0);
+                renderChart(chartId, entry.dates, entry.prices, entry.period || '1d', 0, entry.volumes || []);
             }
         };
 
@@ -976,6 +1015,7 @@
                     // sanitize arrays to avoid undefined labels/values
                     const safeDates = data.dates.map(d => (d == null ? '' : String(d)));
                     const safePrices = data.prices.map(p => (p == null ? null : Number(p)));
+                    const safeVolumes = sanitizeVolumesArray(data.volumes, safeDates.length);
                     const containerEl = document.getElementById(chartId);
                     const prev = chartOverlayState.get(chartId) || {};
                     let levels = prev.levels || null;
@@ -986,6 +1026,7 @@
                     chartOverlayState.set(chartId, {
                         dates: safeDates,
                         prices: safePrices,
+                        volumes: safeVolumes,
                         period,
                         levels,
                         showLevels: Boolean(prev.showLevels)
@@ -993,7 +1034,7 @@
                     if (levels && containerEl) {
                         ensureLevelsToggleButton(containerEl, levels);
                     }
-                    renderChart(chartId, safeDates, safePrices, period, 0);
+                    renderChart(chartId, safeDates, safePrices, period, 0, safeVolumes);
                     updateChartDelta(chartId, safePrices, period);
 
                     // update active button styles (header bar or legacy container)
@@ -1025,7 +1066,7 @@
             }
         }
 
-        function renderChart(chartId, dates, prices, period, attempt = 0) {
+        function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null) {
             try {
                 const canvasEl = document.getElementById('canvas_' + chartId);
                 if (!canvasEl) return;
@@ -1054,7 +1095,7 @@
                         || 0;
                     // If measured width is tiny (element hidden or laying out), retry briefly
                     if (measured < 200 && attempt < 3) {
-                        return setTimeout(() => renderChart(chartId, dates, prices, period, attempt + 1), 60);
+                        return setTimeout(() => renderChart(chartId, dates, prices, period, attempt + 1, volumes), 60);
                     }
                     if (measured < 200) measured = 600;
                     canvasEl.width = Math.max(200, Math.floor(measured));
@@ -1068,9 +1109,17 @@
                 const tickColor = isDark ? '#64748b' : '#94a3b8';
 
                 const validPrices = prices.filter(p => typeof p === 'number' && Number.isFinite(p));
-                const color = (validPrices.length >= 2 && validPrices[validPrices.length - 1] < validPrices[0]) ? '#ef4444' : '#10b981';
+                const trendPositive = !(validPrices.length >= 2 && validPrices[validPrices.length - 1] < validPrices[0]);
+                const color = trendPositive ? '#10b981' : '#ef4444';
 
                 const prevState = chartOverlayState.get(chartId) || {};
+                const resolvedVolumes = Array.isArray(volumes)
+                    ? sanitizeVolumesArray(volumes, dates.length)
+                    : sanitizeVolumesArray(prevState.volumes, dates.length);
+                const positiveVolumes = resolvedVolumes.filter(v => typeof v === 'number' && Number.isFinite(v) && v > 0);
+                const hasVolume = positiveVolumes.length > 0;
+                const maxVolume = hasVolume ? Math.max(...positiveVolumes) : 0;
+
                 let levels = prevState.levels || null;
                 if (!levels && container) {
                     const initial = readInitialChartData(container);
@@ -1080,19 +1129,23 @@
                 chartOverlayState.set(chartId, {
                     dates,
                     prices,
+                    volumes: resolvedVolumes,
                     period,
                     levels,
                     showLevels
                 });
 
                 const overlayDatasets = showLevels
-                    ? buildLevelOverlayDatasets(dates, levels, isDark)
+                    ? buildLevelOverlayDatasets(dates, levels, isDark).map(ds => Object.assign({ yAxisID: 'y', order: 0 }, ds))
                     : [];
                 const hasOverlays = overlayDatasets.length > 0;
 
                 const datasets = [{
-                    label: hasOverlays ? 'Price' : '',
+                    type: 'line',
+                    label: (hasOverlays || hasVolume) ? 'Price' : '',
                     data: prices,
+                    yAxisID: 'y',
+                    order: 1,
                     borderColor: color,
                     backgroundColor: color + '18',
                     borderWidth: 2,
@@ -1100,7 +1153,176 @@
                     tension: 0.4,
                     pointRadius: period === '1d' ? 2 : 0,
                     pointHoverRadius: 5
-                }].concat(overlayDatasets);
+                }];
+
+                if (hasVolume) {
+                    const upBarColor = isDark ? 'rgba(16, 185, 129, 0.34)' : 'rgba(16, 185, 129, 0.28)';
+                    const downBarColor = isDark ? 'rgba(239, 68, 68, 0.34)' : 'rgba(239, 68, 68, 0.28)';
+                    const volumeColors = resolvedVolumes.map((_, idx) => {
+                        const curr = Number(prices[idx]);
+                        const prev = idx > 0 ? Number(prices[idx - 1]) : NaN;
+                        if (Number.isFinite(curr) && Number.isFinite(prev)) {
+                            return curr >= prev ? upBarColor : downBarColor;
+                        }
+                        return trendPositive ? upBarColor : downBarColor;
+                    });
+                    datasets.push({
+                        type: 'bar',
+                        label: 'Volume',
+                        data: resolvedVolumes,
+                        yAxisID: 'yVolume',
+                        isVolumeBar: true,
+                        backgroundColor: volumeColors,
+                        borderColor: volumeColors,
+                        borderWidth: 0,
+                        borderRadius: 2,
+                        barPercentage: 0.78,
+                        categoryPercentage: 0.88,
+                        maxBarThickness: 18,
+                        order: 2
+                    });
+                }
+
+                if (hasOverlays) {
+                    datasets.push(...overlayDatasets);
+                }
+
+                const yScaleConfig = {
+                    position: 'left',
+                    beginAtZero: false,
+                    grid: { color: gridColor },
+                    ticks: {
+                        color: tickColor,
+                        callback: (value) => '$' + Number(value).toFixed(2)
+                    }
+                };
+                if (hasVolume && validPrices.length > 0) {
+                    const minPrice = Math.min(...validPrices);
+                    const maxPrice = Math.max(...validPrices);
+                    const range = maxPrice - minPrice;
+                    const bottomPad = range > 0 ? range * 0.30 : Math.max(Math.abs(minPrice) * 0.01, 0.5);
+                    const topPad = range > 0 ? range * 0.06 : Math.max(Math.abs(maxPrice) * 0.005, 0.25);
+                    yScaleConfig.suggestedMin = Math.max(0, minPrice - bottomPad);
+                    yScaleConfig.suggestedMax = maxPrice + topPad;
+                }
+
+                const scalesConfig = {
+                    y: yScaleConfig,
+                    x: {
+                        grid: { color: gridColor },
+                        afterBuildTicks: function(axis) {
+                            const total = Array.isArray(dates) ? dates.length : 0;
+                            if (total === 0) return;
+                            const pickEvenly = (indices, target) => {
+                                if (indices.length <= target) return indices;
+                                const out = [];
+                                const lastPos = indices.length - 1;
+                                for (let i = 0; i < target; i++) {
+                                    const pos = Math.round((i * lastPos) / (target - 1));
+                                    const val = indices[pos];
+                                    if (out[out.length - 1] !== val) out.push(val);
+                                }
+                                return out;
+                            };
+
+                            let chosen = [];
+                            if (period === '5d') {
+                                // First bar of each distinct calendar day
+                                const seenDays = new Set();
+                                for (let i = 0; i < total; i++) {
+                                    const dayKey = String(dates[i] || '').trim().split(' ')[0];
+                                    if (dayKey && !seenDays.has(dayKey)) {
+                                        seenDays.add(dayKey);
+                                        chosen.push(i);
+                                    }
+                                }
+                                chosen = pickEvenly(chosen, 5);
+                            } else if (period === '6mo' || period === '1y') {
+                                // Collect first trading bar of each distinct YYYY-MM month with bar counts
+                                const monthEntries = [];
+                                for (let i = 0; i < total; i++) {
+                                    const m = String(dates[i] || '').trim().match(/^(\d{4}-\d{2})/);
+                                    const monthKey = m ? m[1] : String(dates[i] || '');
+                                    if (!monthKey) continue;
+                                    const last = monthEntries[monthEntries.length - 1];
+                                    if (!last || last.key !== monthKey) {
+                                        monthEntries.push({ key: monthKey, index: i, count: 1 });
+                                    } else {
+                                        last.count += 1;
+                                    }
+                                }
+                                // Drop tiny partial-month stub at the far left (e.g. 3 days of Dec '25)
+                                // so the first gap isn't cramped next to the next month
+                                let usable = monthEntries;
+                                if (usable.length > 6 && usable[0].count < 10) {
+                                    usable = usable.slice(1);
+                                }
+                                // Constant month stride: every 1 month on 6M, every 2 months on 1Y
+                                const stride = period === '1y' ? 2 : 1;
+                                if (stride === 1) {
+                                    chosen = usable.map(e => e.index);
+                                } else {
+                                    // Anchor on the latest month and step backward by exact stride
+                                    const picked = [];
+                                    for (let idx = usable.length - 1; idx >= 0; idx -= stride) {
+                                        picked.push(usable[idx].index);
+                                    }
+                                    chosen = picked.reverse();
+                                }
+                            } else {
+                                // 1d, 1mo, 3mo: evenly spaced indices across the series
+                                const allIdx = Array.from({ length: total }, (_, i) => i);
+                                chosen = pickEvenly(allIdx, 6);
+                            }
+
+                            if (chosen.length > 0) {
+                                axis.ticks = chosen.map(v => ({ value: v }));
+                            }
+                        },
+                        ticks: {
+                            color: tickColor,
+                            maxRotation: 0,
+                            minRotation: 0,
+                            autoSkip: false,
+                            // 3-tier axis grammar: HH:MM (1d), Mon D (5d/1mo/3mo), Mon 'YY (6mo/1y)
+                            callback: function(value) {
+                                const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                                const raw = (typeof this.getLabelForValue === 'function')
+                                    ? this.getLabelForValue(value)
+                                    : value;
+                                if (typeof raw !== 'string') return raw;
+                                const parts = raw.trim().split(' ');
+                                if (period === '1d' && parts.length > 1) {
+                                    return parts[1];
+                                }
+                                const m = parts[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                if (m) {
+                                    const monthIdx = parseInt(m[2], 10) - 1;
+                                    const day = parseInt(m[3], 10);
+                                    if (monthIdx >= 0 && monthIdx < 12) {
+                                        if (period === '6mo' || period === '1y') {
+                                            return `${months[monthIdx]} '${m[1].slice(-2)}`;
+                                        }
+                                        return `${months[monthIdx]} ${day}`;
+                                    }
+                                }
+                                return parts[0];
+                            }
+                        }
+                    }
+                };
+
+                if (hasVolume) {
+                    scalesConfig.yVolume = {
+                        type: 'linear',
+                        position: 'right',
+                        display: false,
+                        beginAtZero: true,
+                        min: 0,
+                        max: maxVolume * 4.4,
+                        grid: { display: false }
+                    };
+                }
 
                 const newChart = new Chart(ctx, {
                     type: 'line',
@@ -1165,129 +1387,21 @@
                                         try {
                                             const y = context.parsed && context.parsed.y;
                                             if (y == null) return '';
-                                            const formatted = '$' + Number(y).toFixed(2);
                                             const ds = context.dataset || {};
+                                            if (ds.isVolumeBar) {
+                                                return `Volume: ${formatChartVolume(y)}`;
+                                            }
+                                            const formatted = '$' + Number(y).toFixed(2);
                                             if (ds.isLevelOverlay && ds.levelName) {
                                                 return `${ds.levelName}: ${formatted}`;
                                             }
-                                            return hasOverlays ? `Price: ${formatted}` : formatted;
+                                            return (hasOverlays || hasVolume) ? `Price: ${formatted}` : formatted;
                                         } catch (e) { return ''; }
                                     }
                                 }
                             }
                         },
-                        scales: {
-                            y: {
-                                beginAtZero: false,
-                                grid: { color: gridColor },
-                                ticks: {
-                                    color: tickColor,
-                                    callback: (value) => '$' + value.toFixed(2)
-                                }
-                            },
-                            x: {
-                                grid: { color: gridColor },
-                                afterBuildTicks: function(axis) {
-                                    const total = Array.isArray(dates) ? dates.length : 0;
-                                    if (total === 0) return;
-                                    const pickEvenly = (indices, target) => {
-                                        if (indices.length <= target) return indices;
-                                        const out = [];
-                                        const lastPos = indices.length - 1;
-                                        for (let i = 0; i < target; i++) {
-                                            const pos = Math.round((i * lastPos) / (target - 1));
-                                            const val = indices[pos];
-                                            if (out[out.length - 1] !== val) out.push(val);
-                                        }
-                                        return out;
-                                    };
-
-                                    let chosen = [];
-                                    if (period === '5d') {
-                                        // First bar of each distinct calendar day
-                                        const seenDays = new Set();
-                                        for (let i = 0; i < total; i++) {
-                                            const dayKey = String(dates[i] || '').trim().split(' ')[0];
-                                            if (dayKey && !seenDays.has(dayKey)) {
-                                                seenDays.add(dayKey);
-                                                chosen.push(i);
-                                            }
-                                        }
-                                        chosen = pickEvenly(chosen, 5);
-                                    } else if (period === '6mo' || period === '1y') {
-                                        // Collect first trading bar of each distinct YYYY-MM month with bar counts
-                                        const monthEntries = [];
-                                        for (let i = 0; i < total; i++) {
-                                            const m = String(dates[i] || '').trim().match(/^(\d{4}-\d{2})/);
-                                            const monthKey = m ? m[1] : String(dates[i] || '');
-                                            if (!monthKey) continue;
-                                            const last = monthEntries[monthEntries.length - 1];
-                                            if (!last || last.key !== monthKey) {
-                                                monthEntries.push({ key: monthKey, index: i, count: 1 });
-                                            } else {
-                                                last.count += 1;
-                                            }
-                                        }
-                                        // Drop tiny partial-month stub at the far left (e.g. 3 days of Dec '25)
-                                        // so the first gap isn't cramped next to the next month
-                                        let usable = monthEntries;
-                                        if (usable.length > 6 && usable[0].count < 10) {
-                                            usable = usable.slice(1);
-                                        }
-                                        // Constant month stride: every 1 month on 6M, every 2 months on 1Y
-                                        const stride = period === '1y' ? 2 : 1;
-                                        if (stride === 1) {
-                                            chosen = usable.map(e => e.index);
-                                        } else {
-                                            // Anchor on the latest month and step backward by exact stride
-                                            const picked = [];
-                                            for (let idx = usable.length - 1; idx >= 0; idx -= stride) {
-                                                picked.push(usable[idx].index);
-                                            }
-                                            chosen = picked.reverse();
-                                        }
-                                    } else {
-                                        // 1d, 1mo, 3mo: evenly spaced indices across the series
-                                        const allIdx = Array.from({ length: total }, (_, i) => i);
-                                        chosen = pickEvenly(allIdx, 6);
-                                    }
-
-                                    if (chosen.length > 0) {
-                                        axis.ticks = chosen.map(v => ({ value: v }));
-                                    }
-                                },
-                                ticks: {
-                                    color: tickColor,
-                                    maxRotation: 0,
-                                    minRotation: 0,
-                                    autoSkip: false,
-                                    // 3-tier axis grammar: HH:MM (1d), Mon D (5d/1mo/3mo), Mon 'YY (6mo/1y)
-                                    callback: function(value) {
-                                        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-                                        const raw = (typeof this.getLabelForValue === 'function')
-                                            ? this.getLabelForValue(value)
-                                            : value;
-                                        if (typeof raw !== 'string') return raw;
-                                        const parts = raw.trim().split(' ');
-                                        if (period === '1d' && parts.length > 1) {
-                                            return parts[1];
-                                        }
-                                        const m = parts[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
-                                        if (m) {
-                                            const monthIdx = parseInt(m[2], 10) - 1;
-                                            const day = parseInt(m[3], 10);
-                                            if (monthIdx >= 0 && monthIdx < 12) {
-                                                if (period === '6mo' || period === '1y') {
-                                                    return `${months[monthIdx]} '${m[1].slice(-2)}`;
-                                                }
-                                                return `${months[monthIdx]} ${day}`;
-                                            }
-                                        }
-                                        return parts[0];
-                                    }
-                                }
-                            }
-                        },
+                        scales: scalesConfig,
                         interaction: {
                             mode: 'nearest',
                             axis: 'x',
