@@ -8,10 +8,21 @@ from typing import Dict, Any, Optional, TypedDict
 from dataclasses import dataclass
 from enum import Enum
 import logging
+import math
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def is_finite(value: Any) -> bool:
+    """True when value is a usable number. Zero is valid; None, NaN, inf and bools are not."""
+    if value is None or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except (TypeError, ValueError):
+        return False
 
 
 class ResultStatus(Enum):

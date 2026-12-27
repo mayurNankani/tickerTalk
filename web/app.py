@@ -16,8 +16,17 @@ from routes.stock_routes import init_stock_routes
 from routes.api_routes import (
     init_api_routes,
     start_market_overview_refresh_worker,
-    warm_market_overview_cache,
 )
+from routes.paper_trading_routes import init_paper_trading_routes
+
+
+def _is_reloader_parent(config_object) -> bool:
+    """Return True when running in Flask/Werkzeug's reloader watcher parent process."""
+    if os.environ.get("WERKZEUG_RUN_MAIN") == "true":
+        return False
+    if getattr(config_object, "DEBUG", False):
+        return True
+    return "--reload" in sys.argv and "--no-reload" not in sys.argv
 
 
 def create_app(config_object=None):
@@ -49,6 +58,14 @@ def create_app(config_object=None):
     
     # Initialize service layer
     llm_service = LLMService(config_object)
+    if not _is_reloader_parent(config_object) and hasattr(llm_service, "discover_models"):
+        discovered = llm_service.discover_models()
+        if isinstance(discovered, dict):
+            model_count = len(discovered.get("models") or [])
+            print(
+                f"[INFO] LLM models ready ({discovered.get('source', 'fallback')}): "
+                f"{model_count} model(s), default={discovered.get('default_model')}"
+            )
     formatting_service = FormattingService()
     stock_service = StockAnalysisService(repository=repository)
     tool_executor = ToolExecutor(repository=repository, stock_service=stock_service, formatting_service=formatting_service)
@@ -60,20 +77,18 @@ def create_app(config_object=None):
 
     # Initialize and register blueprints
     stock_bp = init_stock_routes(agent_service)
-    api_bp = init_api_routes(stock_service)
+    api_bp = init_api_routes(stock_service, llm_service=llm_service)
+    paper_trading_bp = init_paper_trading_routes()
     
     app.register_blueprint(stock_bp)
     app.register_blueprint(api_bp)
+    # The collector is a separate supervised process. Register read/control APIs only;
+    # app/Gunicorn worker creation must never start a market-data feed.
+    app.register_blueprint(paper_trading_bp)
 
     if config_object.MARKET_OVERVIEW_PRELOAD:
-        should_start_background_worker = (
-            not config_object.DEBUG or os.environ.get('WERKZEUG_RUN_MAIN') == 'true'
-        )
+        should_start_background_worker = not _is_reloader_parent(config_object)
         if should_start_background_worker:
-            warm_market_overview_cache(
-                stock_service,
-                cache_seconds=config_object.MARKET_OVERVIEW_CACHE_SECONDS,
-            )
             started = start_market_overview_refresh_worker(
                 stock_service,
                 cache_seconds=config_object.MARKET_OVERVIEW_CACHE_SECONDS,
@@ -114,7 +129,7 @@ if __name__ == '__main__':
         print("\nStarting server at http://127.0.0.1:5001")
         print("Press CTRL+C to stop\n")
         
-        app.run(host='0.0.0.0', port=5001, debug=True)
+        app.run(host='127.0.0.1', port=5001, debug=True)
     except Exception as e:
         print(f"\n{'='*60}")
         print(f"ERROR: Failed to start application")

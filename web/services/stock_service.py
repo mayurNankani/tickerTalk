@@ -7,13 +7,19 @@ import re
 from typing import Dict, Any, Optional, List
 from repositories.stock_repository import IStockRepository
 from application.use_cases.run_stock_analysis import StockAnalysisUseCase
+from src.agent_improved import build_horizon_summaries
 from adapters.market_data.yahoo_finance_adapter import YahooFinanceAdapter
 from adapters.market_data.yahoo_finance_screener_adapter import YahooFinanceScreenerAdapter
 from adapters.news.finnhub_adapter import FinnhubNewsAdapter
 from adapters.sentiment.finbert_adapter import FinbertSentimentAdapter
 from adapters.company_lookup.yahoo_company_lookup_adapter import YahooCompanyLookupAdapter
 from models import StockAnalysis, CompanyMatch
+from services.formatting_service import FormattingService
 from core.models.market import MarketOverview
+
+
+# Recommendation engine rating -> horizon badge label
+_HORIZON_LABELS = {'buy': 'BUY', 'hold': 'HOLD', 'sell': 'SELL'}
 
 
 class StockAnalysisService:
@@ -186,6 +192,51 @@ class StockAnalysisService:
             short_name=match.get('short_name')
         )
     
+    @staticmethod
+    def _extract_company_description(
+        profile: Optional[Dict[str, Any]] = None,
+        quote: Optional[Dict[str, Any]] = None,
+        recommendations: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Build a concise one-line company description from already-fetched profile/quote data."""
+        sources: List[Dict[str, Any]] = []
+        if isinstance(profile, dict):
+            sources.append(profile)
+        if isinstance(quote, dict):
+            qdata = quote.get('data')
+            if isinstance(qdata, dict):
+                sources.append(qdata)
+            sources.append(quote)
+        if isinstance(recommendations, dict):
+            rec_profile = recommendations.get('company_profile')
+            if isinstance(rec_profile, dict):
+                sources.append(rec_profile)
+            fund = recommendations.get('fundamental')
+            if isinstance(fund, dict):
+                sources.append(fund)
+
+        business_summary = None
+        industry = None
+        sector = None
+        for src in sources:
+            if not business_summary:
+                business_summary = (
+                    src.get('business_summary')
+                    or src.get('longBusinessSummary')
+                    or src.get('description')
+                )
+            if not industry:
+                industry = src.get('industry')
+            if not sector:
+                sector = src.get('sector')
+
+        display_desc, _ = FormattingService.build_company_description(
+            business_summary=business_summary,
+            industry=industry,
+            sector=sector,
+        )
+        return display_desc
+
     def get_analysis(self, ticker: str, company_name: str) -> StockAnalysis:
         """Get complete stock analysis (now leveraging unified use-case)."""
         unified = self.use_case.run(ticker)
@@ -195,16 +246,24 @@ class StockAnalysisService:
             recommendations = self.repository.get_recommendations(ticker)
             news = self.repository.get_news(ticker)
             price_history = self.repository.get_price_history(ticker, period='1mo')
+            company_description = self._extract_company_description(
+                quote=quote,
+                recommendations=recommendations,
+            )
             return StockAnalysis(
                 ticker=ticker,
                 company_name=company_name,
                 quote=quote,
                 recommendations=recommendations,
                 news=news,
-                price_history=price_history
+                price_history=price_history,
+                company_description=company_description,
             )
         # Preserve original shape but embed unified recommendation report under recommendations['unified']
         quote = unified.get('quote') or self.repository.get_quote(ticker)
+        profile = unified.get('company_profile') or {}
+        if not isinstance(profile, dict):
+            profile = {}
         legacy = unified.get('legacy_components', {})
         rec_report = unified.get('recommendation_report')
         # ------------------------------------------------------------------
@@ -225,134 +284,30 @@ class StockAnalysisService:
                 technical = legacy.get('technical', {})
                 sentiment = legacy.get('sentiment', {})
 
-                # Helper to map rating/score -> legacy styled label
-                def _label(rating: str, score: float) -> str:
-                    rating = (rating or '').lower()
-                    if rating == 'buy':
-                        return 'STRONG BUY' if score >= 70 else 'BUY'
-                    if rating == 'sell':
-                        return 'STRONG SELL' if score < 30 else 'SELL'
-                    return 'HOLD'
-
                 # Confidence weighting mirroring original agent logic
                 f_conf = fundamental.get('confidence', 0) or 0
                 t_conf = technical.get('confidence', 0) or 0
                 s_conf = sentiment.get('confidence', 0) or 0
 
                 # Build summaries with prefixed segments so formatting_service can split them
-                def _reason_items(summary: str) -> list[str]:
-                    text = (summary or '').strip()
-                    if not text:
-                        return []
-                    return [item.strip() for item in text.split(',') if item.strip()]
+                summaries = build_horizon_summaries(fundamental, technical, sentiment)
 
-                def _select_horizon_items(section: str, horizon: str, summary: str) -> str:
-                    items = _reason_items(summary)
-                    if not items:
-                        return ''
+                def _term(key: str, confidence: float) -> Dict[str, Any]:
+                    h = horizons[key]
+                    label = _HORIZON_LABELS.get((h.get('rating') or '').lower(), 'N/A')
+                    return {
+                        'label': label,
+                        'summary': summaries[key],
+                        'score': h.get('score'),
+                        'confidence': 0 if label == 'N/A' else round(confidence, 1),
+                    }
 
-                    if section == 'fundamental' and horizon == 'medium':
-                        return ', '.join(items[:2])
-
-                    if section == 'fundamental' and horizon == 'long':
-                        quality_terms = ('debt', 'liquidity', 'margin', 'roe', 'book value', 'current ratio')
-                        quality_items = [item for item in items if any(term in item.lower() for term in quality_terms)]
-                        chosen = quality_items[:2] or items[-2:]
-                        return ', '.join(chosen)
-
-                    if section == 'technical' and horizon == 'medium':
-                        medium_terms = ('macd', 'rsi', 'adx', 'sma20', 'sma50', 'stochastic', 'mfi')
-                        medium_items = [item for item in items if any(term in item.lower() for term in medium_terms)]
-                        chosen = medium_items[:2] or items[:2]
-                        return ', '.join(chosen)
-
-                    if section == 'technical' and horizon == 'long':
-                        long_terms = ('sma200', 'golden cross', 'major golden cross', 'long-term uptrend', 'long-term downtrend')
-                        long_items = [item for item in items if any(term in item.lower() for term in long_terms)]
-                        return ', '.join(long_items[:2])
-
-                    if section == 'sentiment' and horizon == 'medium':
-                        return ', '.join(items[:1])
-
-                    return ', '.join(items)
-
-                def _horizon_reason(section: str, horizon: str, summary: str) -> str:
-                    text = _select_horizon_items(section, horizon, summary)
-                    if not text:
-                        return ''
-
-                    if section == 'technical' and horizon == 'short':
-                        return f"Near-term momentum setup: {text}"
-                    if section == 'sentiment' and horizon == 'short':
-                        return f"News-driven catalyst bias (1-4 weeks): {text}"
-
-                    if section == 'fundamental' and horizon == 'medium':
-                        return f"Fundamental setup for the next quarter: {text}"
-                    if section == 'technical' and horizon == 'medium':
-                        return f"Trend confirmation over the next few months: {text}"
-                    if section == 'sentiment' and horizon == 'medium':
-                        return f"Sentiment tailwind/headwind for medium term: {text}"
-
-                    if section == 'fundamental' and horizon == 'long':
-                        return f"Long-horizon business quality and valuation: {text}"
-                    if section == 'technical' and horizon == 'long':
-                        return f"Primary trend structure for 6-12 months: {text}"
-
-                    return text
-
-                def _short_summary():
-                    parts = []
-                    tech = _horizon_reason('technical', 'short', technical.get('summary', ''))
-                    sent = _horizon_reason('sentiment', 'short', sentiment.get('summary', ''))
-                    if tech: parts.append(f"Technical: {tech}")
-                    if sent: parts.append(f"Sentiment: {sent}")
-                    return ' | '.join(parts)
-
-                def _medium_summary():
-                    parts = []
-                    fund = _horizon_reason('fundamental', 'medium', fundamental.get('summary', ''))
-                    tech = _horizon_reason('technical', 'medium', technical.get('summary', ''))
-                    sent = _horizon_reason('sentiment', 'medium', sentiment.get('summary', ''))
-                    if fund: parts.append(f"Fundamentals: {fund}")
-                    if tech: parts.append(f"Technical: {tech}")
-                    if sent: parts.append(f"Sentiment: {sent}")
-                    return ' | '.join(parts)
-
-                def _long_summary():
-                    parts = []
-                    fund = _horizon_reason('fundamental', 'long', fundamental.get('summary', ''))
-                    tech = _horizon_reason('technical', 'long', technical.get('summary', ''))
-                    if fund: parts.append(f"Fundamentals: {fund}")
-                    if tech: parts.append(f"Technical: {tech}")
-                    return ' | '.join(parts)
-
-                # Short horizon
                 if horizons.get('short'):
-                    h = horizons['short']
-                    short_term = {
-                        'label': _label(h.get('rating'), h.get('score', 0)),
-                        'summary': _short_summary(),
-                        'score': h.get('score'),
-                        'confidence': round(t_conf * 0.8 + s_conf * 0.2, 1)
-                    }
-                # Medium horizon
+                    short_term = _term('short', t_conf * 0.8 + s_conf * 0.2)
                 if horizons.get('medium'):
-                    h = horizons['medium']
-                    medium_term = {
-                        'label': _label(h.get('rating'), h.get('score', 0)),
-                        'summary': _medium_summary(),
-                        'score': h.get('score'),
-                        'confidence': round(f_conf * 0.55 + t_conf * 0.35 + s_conf * 0.10, 1)
-                    }
-                # Long horizon
+                    medium_term = _term('medium', f_conf * 0.55 + t_conf * 0.35 + s_conf * 0.10)
                 if horizons.get('long'):
-                    h = horizons['long']
-                    long_term = {
-                        'label': _label(h.get('rating'), h.get('score', 0)),
-                        'summary': _long_summary(),
-                        'score': h.get('score'),
-                        'confidence': round(f_conf * 0.8 + t_conf * 0.2, 1)
-                    }
+                    long_term = _term('long', f_conf * 0.8 + t_conf * 0.2)
         except Exception as e:
             print(f"[WARN] Failed to derive legacy horizons from unified report: {e}")
 
@@ -366,6 +321,7 @@ class StockAnalysisService:
             'short_term': short_term,
             'medium_term': medium_term,
             'long_term': long_term,
+            'company_profile': profile,
         }
         news = self.repository.get_news(ticker)
         price_history = self.repository.get_price_history(ticker, period='1mo')
@@ -374,6 +330,11 @@ class StockAnalysisService:
         insiders = unified.get('insiders') or self.repository.get_insider_transactions(ticker)
         dividends = unified.get('dividends') or self.repository.get_dividend_history(ticker)
         peers = unified.get('peers') or self.repository.get_peer_comparison(ticker)
+        company_description = self._extract_company_description(
+            profile=profile,
+            quote=quote,
+            recommendations=recommendations,
+        )
 
         return StockAnalysis(
             ticker=ticker,
@@ -386,6 +347,7 @@ class StockAnalysisService:
             insiders=insiders,
             dividends=dividends,
             peers=peers,
+            company_description=company_description,
         )
     
     def get_earnings(self, ticker: str) -> Dict[str, Any]:

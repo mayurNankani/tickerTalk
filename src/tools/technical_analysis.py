@@ -6,8 +6,8 @@ Analyzes technical indicators including momentum, trend, volatility, and volume.
 import yfinance as yf
 import pandas as pd
 import ta
-from typing import Dict, Any
-from .base import AnalysisTool, ToolResult, ResultStatus
+from typing import Dict, Any, Optional
+from .base import AnalysisTool, ToolResult, ResultStatus, is_finite
 
 
 class TechnicalAnalysis(AnalysisTool):
@@ -37,6 +37,10 @@ class TechnicalAnalysis(AnalysisTool):
             stock = yf.Ticker(ticker)
             df = stock.history(period=period)
             
+            # Incomplete rows (e.g. today's unfinished bar) would turn indicators into NaN
+            if not df.empty:
+                df = df.dropna(subset=['High', 'Low', 'Close']).copy()
+
             # Check if we have enough data
             if df.empty or len(df) < 50:
                 return ToolResult(
@@ -116,6 +120,13 @@ class TechnicalAnalysis(AnalysisTool):
         
         return df
     
+    @staticmethod
+    def _is_above(price: float, average: float) -> Optional[bool]:
+        """None when the comparison cannot be made (e.g. too little history for the average)."""
+        if not (is_finite(price) and is_finite(average)):
+            return None
+        return bool(price > average)
+
     def _extract_latest_values(self, df: pd.DataFrame) -> Dict[str, Any]:
         """Extract latest technical indicator values"""
         latest = df.iloc[-1]
@@ -159,9 +170,9 @@ class TechnicalAnalysis(AnalysisTool):
             "ema_20": latest['EMA_20'],
             
             # Trend Signals
-            "above_sma_20": latest['Close'] > latest['SMA_20'],
-            "above_sma_50": latest['Close'] > latest['SMA_50'],
-            "above_sma_200": latest['Close'] > latest['SMA_200'],
+            "above_sma_20": self._is_above(latest['Close'], latest['SMA_20']),
+            "above_sma_50": self._is_above(latest['Close'], latest['SMA_50']),
+            "above_sma_200": self._is_above(latest['Close'], latest['SMA_200']),
             "sma_20_cross_50": (
                 prev['SMA_20'] <= prev['SMA_50'] and 
                 latest['SMA_20'] > latest['SMA_50']

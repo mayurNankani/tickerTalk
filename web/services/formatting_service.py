@@ -3,12 +3,15 @@ Formatting Service
 HTML formatting utilities for stock analysis display
 """
 
+import html
+import json
 import math
 import os
 import re
 import time
+import uuid
 from datetime import datetime
-from typing import Dict, Any, List, Any
+from typing import Dict, Any, List, Optional, Tuple
 from src.tools.web_search import normalize_result_url
 
 
@@ -41,12 +44,205 @@ TECHNICAL_TOOLTIPS = {
     "mfi": "Money Flow Index; volume-weighted momentum oscillator, extremes suggest overbought/oversold.",
     "sma_20": "20-period Simple Moving Average; price above suggests short-term uptrend.",
     "sma_50": "50-period Simple Moving Average; price above suggests medium-term uptrend.",
-    "sma_20_cross_50": "True when SMA20 crosses above SMA50 indicating a bullish trend change (golden cross)."
+    "sma_20_cross_50": "True when SMA20 crossed above SMA50 on the latest bar."
+}
+
+
+RULES_DISCLAIMER = "Rule-based signals, not backtested and not personalized investment advice."
+
+# Corporate and geographic abbreviations whose trailing period should not end a sentence
+_NON_BREAKING_ABBREVS = {
+    "inc.", "corp.", "co.", "ltd.", "llc.", "l.l.c.", "lp.", "l.p.",
+    "plc.", "p.l.c.", "u.s.", "u.s.a.", "u.k.", "s.a.", "n.v.", "b.v.",
+    "a.g.", "s.e.", "s.r.l.", "s.p.a.", "st.", "mt.", "dr.", "mr.",
+    "mrs.", "ms.", "jr.", "sr.", "no.", "vs.", "etc.", "e.g.", "i.e.",
+    "dept.", "est.", "fig.", "prof.", "gov.", "gen.", "sen.", "rep.",
 }
 
 
 class FormattingService:
     """Utilities for formatting analysis data as HTML"""
+
+    @staticmethod
+    def _clean_text(value: Any) -> str:
+        """Collapse whitespace and return a clean string, or empty string if unusable."""
+        if not isinstance(value, str):
+            return ""
+        return " ".join(value.split()).strip()
+
+    @staticmethod
+    def _extract_first_sentence(text: str) -> str:
+        """Extract the first sentence without splitting on common corporate abbreviations."""
+        for match in re.finditer(r'([.!?])(["\'\)\]]*)(?=\s+|$)', text):
+            punct = match.group(1)
+            end_pos = match.end()
+            if end_pos == len(text):
+                return text[:end_pos].strip()
+            if punct == ".":
+                token_start = match.start()
+                while token_start > 0 and not text[token_start - 1].isspace():
+                    token_start -= 1
+                token = text[token_start : match.start() + 1].lstrip("(\"'[")
+                token_lower = token.lower()
+                if token_lower in _NON_BREAKING_ABBREVS:
+                    continue
+                if re.fullmatch(r'(?:[A-Za-z]\.){2,}', token):
+                    continue
+                if re.fullmatch(r'[A-Z]\.', token):
+                    continue
+            return text[:end_pos].strip()
+        return text
+
+    @staticmethod
+    def _truncate_one_line(text: str, max_length: int) -> str:
+        """Truncate text cleanly on a word boundary and append an ellipsis."""
+        if max_length < 1:
+            return ""
+        if len(text) <= max_length:
+            return text
+        if max_length == 1:
+            return "\u2026"
+
+        limit = max_length - 1
+        if text[limit].isspace():
+            cut = text[:limit]
+        elif " " in text[:limit]:
+            cut = text[:limit].rsplit(" ", 1)[0]
+        else:
+            cut = text[:limit]
+
+        cut = cut.rstrip(" ,;:-·")
+        if not cut:
+            cut = text[:limit].rstrip(" ,;:-·") or text[:limit]
+        return f"{cut}\u2026"
+
+    @staticmethod
+    def build_company_description(
+        business_summary: Any = None,
+        industry: Any = None,
+        sector: Any = None,
+        max_length: int = 160,
+    ) -> Tuple[str, str]:
+        """Build a concise one-line company description and its full tooltip text.
+
+        Returns:
+            (display_text, full_text) tuple, or ("", "") when no profile data exists.
+        """
+        summary_text = FormattingService._clean_text(business_summary)
+        if summary_text:
+            first_sentence = FormattingService._extract_first_sentence(summary_text)
+            full_text = first_sentence
+            if len(first_sentence) > max_length:
+                display_text = FormattingService._truncate_one_line(first_sentence, max_length)
+            else:
+                display_text = first_sentence
+            return (display_text, full_text)
+
+        industry_text = FormattingService._clean_text(industry)
+        sector_text = FormattingService._clean_text(sector)
+        parts: List[str] = []
+        seen_lower = set()
+        for item in (industry_text, sector_text):
+            if item and item.lower() not in seen_lower:
+                seen_lower.add(item.lower())
+                parts.append(item)
+
+        if not parts:
+            return ("", "")
+
+        fallback = " · ".join(parts)
+        if len(fallback) > max_length:
+            fallback = FormattingService._truncate_one_line(fallback, max_length)
+        return (fallback, fallback)
+
+    @staticmethod
+    def _extract_profile_fields(analysis) -> Tuple[Any, Any, Any]:
+        """Extract business_summary, industry, and sector from analysis quote/recommendations."""
+        quote = getattr(analysis, 'quote', None)
+        recommendations = getattr(analysis, 'recommendations', None)
+
+        sources: List[Dict[str, Any]] = []
+        if isinstance(quote, dict):
+            qdata = quote.get('data')
+            if isinstance(qdata, dict):
+                sources.append(qdata)
+            sources.append(quote)
+        if isinstance(recommendations, dict):
+            company_profile = recommendations.get('company_profile')
+            if isinstance(company_profile, dict):
+                sources.append(company_profile)
+            fundamental = recommendations.get('fundamental')
+            if isinstance(fundamental, dict):
+                sources.append(fundamental)
+
+        business_summary = None
+        industry = None
+        sector = None
+        for src in sources:
+            if not business_summary:
+                business_summary = (
+                    src.get('business_summary')
+                    or src.get('longBusinessSummary')
+                    or src.get('description')
+                )
+            if not industry:
+                industry = src.get('industry')
+            if not sector:
+                sector = src.get('sector')
+        return (business_summary, industry, sector)
+
+    def _format_company_description(self, analysis) -> str:
+        """Render the concise one-line company description paragraph, or empty string."""
+        raw_desc = getattr(analysis, 'company_description', '')
+        prof_summary, prof_industry, prof_sector = self._extract_profile_fields(analysis)
+
+        display_text, full_text = ("", "")
+        if self._clean_text(raw_desc):
+            display_text, full_text = self.build_company_description(business_summary=raw_desc)
+            if prof_summary or prof_industry or prof_sector:
+                prof_display, prof_full = self.build_company_description(
+                    business_summary=prof_summary,
+                    industry=prof_industry,
+                    sector=prof_sector,
+                )
+                if prof_display == display_text and len(prof_full) > len(full_text):
+                    full_text = prof_full
+        else:
+            display_text, full_text = self.build_company_description(
+                business_summary=prof_summary,
+                industry=prof_industry,
+                sector=prof_sector,
+            )
+
+        if not display_text:
+            return ''
+
+        clean_prof_summary = self._clean_text(prof_summary)
+        clean_raw_desc = self._clean_text(raw_desc)
+        expanded_text = clean_prof_summary or clean_raw_desc or full_text or display_text
+        if len(full_text) > len(expanded_text):
+            expanded_text = full_text
+
+        escaped_display = html.escape(display_text, quote=True)
+        escaped_title = html.escape(full_text or display_text, quote=True)
+        escaped_expanded = html.escape(expanded_text, quote=True)
+
+        has_more = (
+            len(expanded_text) > len(display_text)
+            or display_text.endswith('\u2026')
+            or len(expanded_text) > 95
+        )
+        if not has_more:
+            return f"<p class='stock-company-desc' title='{escaped_title}'>{escaped_display}</p>"
+
+        return (
+            "<div class='stock-company-desc-wrap'>"
+            f"<p class='stock-company-desc' title='{escaped_title}'>{escaped_display}</p>"
+            f"<p class='stock-company-desc stock-company-desc-full' hidden>{escaped_expanded}</p>"
+            "<button type='button' class='company-desc-toggle' "
+            "data-action='toggle-company-desc' aria-expanded='false'>More</button>"
+            "</div>"
+        )
 
     def _format_ownership(self, ownership: dict) -> str:
         # Always render an ownership section so the UI doesn't flicker
@@ -244,15 +440,15 @@ class FormattingService:
         all_keys = list(FUNDAMENTAL_TOOLTIPS.keys()) + list(TECHNICAL_TOOLTIPS.keys())
         all_keys.sort(key=len, reverse=True)
 
-        for key in all_keys:
+        def _wrap(match) -> str:
+            key = match.group(1).lower()
             tooltip = FUNDAMENTAL_TOOLTIPS.get(key) or TECHNICAL_TOOLTIPS.get(key)
-            text = re.sub(
-                rf'\b{re.escape(key)}\b',
-                f'<span title="{tooltip}">{key}</span>',
-                text,
-                flags=re.IGNORECASE
-            )
-        return text
+            # Keep the reader's capitalisation (MACD, RSI) rather than the lookup key's
+            return f'<span title="{tooltip}">{match.group(1)}</span>'
+
+        # One pass, so a term inside an inserted tooltip is never wrapped again
+        pattern = '|'.join(re.escape(key) for key in all_keys)
+        return re.sub(rf'\b({pattern})\b', _wrap, text, flags=re.IGNORECASE)
 
     @staticmethod
     def to_bullets(text: str) -> str:
@@ -294,21 +490,30 @@ class FormattingService:
             'BUY':        'badge-buy',
             'HOLD':       'badge-hold',
             'SELL':       'badge-sell',
+            'STRONG SELL': 'badge-sell',
         }
         icon_map = {
             'STRONG BUY': '▲▲',
             'BUY':        '▲',
             'HOLD':       '◆',
             'SELL':       '▼',
+            'STRONG SELL': '▼▼',
         }
         css_class = class_map.get(label, 'badge-na')
         icon = icon_map.get(label, '—')
         return f'<span class="badge {css_class}">{icon} {label}</span>'
 
-    def expand_block(self, term: str, label: str, bar: str, bullets: str, idx: int,
-                     fundamental_summary: str = None, technical_summary: str = None, sentiment_summary: str = None) -> str:
-        """Create recommendation section with visible horizon reasons."""
-
+    def _build_horizon_reasons_html(
+        self,
+        term: str,
+        *,
+        bullets: str = '',
+        fundamental_summary: str = None,
+        technical_summary: str = None,
+        sentiment_summary: str = None,
+        empty_fallback: str = '',
+    ) -> str:
+        """Build the categorized bullet list HTML for a single recommendation horizon."""
         section_data = {
             'fundamental': (fundamental_summary or '').strip(),
             'technical': (technical_summary or '').strip(),
@@ -340,9 +545,21 @@ class FormattingService:
             )
 
         if preview_blocks:
-            quick_html = f'<div class="reasons-preview">{"".join(preview_blocks)}</div>'
-        else:
-            quick_html = f'<div class="reasons-body">{bullets}</div>'
+            return f'<div class="reasons-preview">{"".join(preview_blocks)}</div>'
+        body_content = bullets if bullets else empty_fallback
+        return f'<div class="reasons-body">{body_content}</div>'
+
+    def expand_block(self, term: str, label: str, bar: str, bullets: str, idx: int,
+                     fundamental_summary: str = None, technical_summary: str = None, sentiment_summary: str = None) -> str:
+        """Create recommendation section with visible horizon reasons."""
+
+        quick_html = self._build_horizon_reasons_html(
+            term,
+            bullets=bullets,
+            fundamental_summary=fundamental_summary,
+            technical_summary=technical_summary,
+            sentiment_summary=sentiment_summary,
+        )
 
         # Use a <details> element so the recommendation row is collapsed by default
         # Summary shows the term and the heatmap badge; expanding reveals the reason preview.
@@ -362,6 +579,169 @@ class FormattingService:
             f"</div>"
         )
 
+    def _format_detail_tabs(
+        self,
+        *,
+        ownership: Any = None,
+        insiders: Any = None,
+        dividends: Any = None,
+        peers: Any = None,
+        news_result: Any = None,
+        card_uid: Optional[str] = None,
+    ) -> str:
+        """Build a single horizontal detail tab bar with hidden tab panels."""
+        uid = card_uid or uuid.uuid4().hex[:8]
+        tabs: List[Tuple[str, str, str]] = []
+
+        # 1. Ownership (always included with graceful fallback)
+        own_dict = ownership if isinstance(ownership, dict) else {}
+
+        def _fmt_own(val: Any) -> str:
+            if val is None or val == '':
+                return 'Ownership data unavailable'
+            return html.escape(str(val))
+
+        ownership_panel = (
+            "<div class='ownership-section'><b>Ownership Breakdown:</b> "
+            f"Institutional: {_fmt_own(own_dict.get('institutional'))} | "
+            f"Retail: {_fmt_own(own_dict.get('retail'))} | "
+            f"Insider: {_fmt_own(own_dict.get('insider'))}"
+            "</div>"
+        )
+        tabs.append(("ownership", "Ownership", ownership_panel))
+
+        # 2. Insiders (only when non-empty)
+        if isinstance(insiders, list) and insiders:
+            all_insiders = [i for i in insiders[:10] if isinstance(i, dict)]
+            if all_insiders:
+                def _fmt_insider_price(val: Any) -> str:
+                    try:
+                        num = float(val)
+                        return f"${num:.2f}" if math.isfinite(num) else html.escape(str(val))
+                    except (TypeError, ValueError):
+                        return html.escape(str(val or ''))
+
+                insider_rows = ''.join(
+                    "<tr>"
+                    f"<td>{html.escape(str(i.get('insider_name', '') or ''))}</td>"
+                    f"<td>{html.escape(str(i.get('relationship', '') or ''))}</td>"
+                    f"<td>{html.escape(str(i.get('transaction_type', '') or ''))}</td>"
+                    f"<td>{html.escape(str(i.get('shares', '') if i.get('shares') is not None else ''))}</td>"
+                    f"<td>{html.escape(str(i.get('date', '') or ''))}</td>"
+                    f"<td>{_fmt_insider_price(i.get('price', 0))}</td>"
+                    "</tr>"
+                    for i in all_insiders
+                )
+                insider_panel = (
+                    "<div class='detail-table-wrap'>"
+                    "<table class='insider-table'>"
+                    "<thead><tr><th>Name</th><th>Role</th><th>Type</th><th>Shares</th><th>Date</th><th>Price</th></tr></thead>"
+                    f"<tbody>{insider_rows}</tbody>"
+                    "</table>"
+                    "</div>"
+                )
+                tabs.append(
+                    ("insiders", f'Insiders <span class="tab-count">{len(all_insiders)}</span>', insider_panel)
+                )
+
+        # 3. Dividends (only when non-empty)
+        if isinstance(dividends, list) and dividends:
+            all_dividends = [d for d in dividends[:10] if isinstance(d, dict)]
+            if all_dividends:
+                dividend_rows = ''.join(
+                    "<tr>"
+                    f"<td>{html.escape(str(d.get('date', '') or ''))}</td>"
+                    f"<td>{html.escape(str(d.get('amount', '') if d.get('amount') is not None else ''))}</td>"
+                    "</tr>"
+                    for d in all_dividends
+                )
+                dividend_panel = (
+                    "<div class='detail-table-wrap'>"
+                    "<table class='dividend-table'>"
+                    "<thead><tr><th>Date</th><th>Amount</th></tr></thead>"
+                    f"<tbody>{dividend_rows}</tbody>"
+                    "</table>"
+                    "</div>"
+                )
+                tabs.append(
+                    ("dividends", f'Dividends <span class="tab-count">{len(all_dividends)}</span>', dividend_panel)
+                )
+
+        # 4. Peers (only when non-empty)
+        if isinstance(peers, list) and peers:
+            all_peers = [p for p in peers[:8] if isinstance(p, dict)]
+            if all_peers:
+                peer_rows = ''.join(
+                    "<tr>"
+                    f"<td>{html.escape(str(p.get('ticker', '') or ''))}</td>"
+                    f"<td>{html.escape(str(p.get('name', '') or ''))}</td>"
+                    f"<td>{html.escape(str(p.get('pe_ratio', '') if p.get('pe_ratio') is not None else ''))}</td>"
+                    f"<td>{html.escape(str(p.get('market_cap', '') if p.get('market_cap') is not None else ''))}</td>"
+                    f"<td>{html.escape(str(p.get('price', '') if p.get('price') is not None else ''))}</td>"
+                    f"<td>{html.escape(str(p.get('sector', '') or ''))}</td>"
+                    "</tr>"
+                    for p in all_peers
+                )
+                peer_panel = (
+                    "<div class='detail-table-wrap'>"
+                    "<table class='peer-table'>"
+                    "<thead><tr><th>Ticker</th><th>Name</th><th>P/E</th><th>Market Cap</th><th>Price</th><th>Sector</th></tr></thead>"
+                    f"<tbody>{peer_rows}</tbody>"
+                    "</table>"
+                    "</div>"
+                )
+                tabs.append(
+                    ("peers", f'Peers <span class="tab-count">{len(all_peers)}</span>', peer_panel)
+                )
+
+        # 5. News (only when valid articles exist)
+        articles = []
+        if isinstance(news_result, dict):
+            articles = news_result.get('news') or []
+        elif isinstance(news_result, list):
+            articles = news_result
+        valid_articles = [
+            item for item in articles
+            if isinstance(item, dict) and item.get('headline') and item.get('url')
+        ]
+        top_articles = valid_articles[:10]
+        if top_articles:
+            news_cards = ''.join(
+                f'<a href="{html.escape(normalize_result_url(str(item["url"])), quote=True)}" target="_blank" rel="noopener" class="news-card">'
+                f'<div class="news-card-headline">{html.escape(str(item["headline"]))}</div>'
+                f'<div class="news-card-meta">View article \u2192</div>'
+                f'</a>'
+                for item in top_articles
+            )
+            news_panel = f"<div class='news-full-content'>{news_cards}</div>"
+            tabs.append(
+                ("news", f'News <span class="tab-count">{len(top_articles)}</span>', news_panel)
+            )
+
+        tab_buttons = ''.join(
+            f'<button type="button" class="detail-tab-btn" role="tab" '
+            f'id="tab_{uid}_{key}" aria-selected="false" '
+            f'aria-controls="panel_{uid}_{key}" data-tab-target="panel_{uid}_{key}">'
+            f'{label_html}</button>'
+            for key, label_html, _ in tabs
+        )
+        tab_panels = ''.join(
+            f'<div id="panel_{uid}_{key}" class="detail-panel" role="tabpanel" '
+            f'aria-labelledby="tab_{uid}_{key}" hidden>{panel_html}</div>'
+            for key, _, panel_html in tabs
+        )
+
+        return (
+            '<div class="detail-tabs-section">'
+            '<div class="detail-tab-row" role="tablist" aria-label="Stock details" data-tab-group="details">'
+            f'{tab_buttons}'
+            '</div>'
+            '<div class="detail-panels" data-panel-group="details">'
+            f'{tab_panels}'
+            '</div>'
+            '</div>'
+        )
+
     def format_analysis_html(self, analysis) -> str:
         """
         Format complete analysis as HTML
@@ -372,6 +752,7 @@ class FormattingService:
         Returns:
             HTML string for chat rendering
         """
+        card_uid = uuid.uuid4().hex[:8]
         ticker = getattr(analysis, 'ticker', '') or 'N/A'
         company_name = getattr(analysis, 'company_name', '') or ticker
         quote = getattr(analysis, 'quote', {}) or {}
@@ -395,30 +776,41 @@ class FormattingService:
             logo_html = self._safe_call(self._format_logo, ticker, fallback='')
 
         price_html = self._safe_call(self._format_price_line, quote, fallback='')
+        description_html = self._safe_call(self._format_company_description, analysis, fallback='')
         price_chart_html = self._safe_call(
             self._format_price_chart,
             ticker,
             price_history,
+            card_uid,
             fallback='',
         )
-        ownership_html = self._safe_call(self._format_ownership, ownership, fallback='')
-        insider_html = self._safe_call(self._format_insider, insiders, fallback='')
-        dividend_html = self._safe_call(self._format_dividends, dividends, fallback='')
-        peer_html = self._safe_call(self._format_peers, peers, fallback='')
-        recommendations_html = self._safe_call(
-            self._format_recommendations,
+        recommendations_html, horizon_panels_html = self._safe_call(
+            self._format_recommendations_parts,
             recommendations,
+            card_uid,
+            fallback=('', ''),
+        )
+        detail_tabs_html = self._safe_call(
+            self._format_detail_tabs,
+            ownership=ownership,
+            insiders=insiders,
+            dividends=dividends,
+            peers=peers,
+            news_result=news_result,
+            card_uid=card_uid,
             fallback='',
         )
-        news_html = self._safe_call(self._format_news, news_result, fallback='')
 
-        # Single-column layout: header -> price/chart -> ownership/insider/dividend/peers -> recommendations -> news
+        # Layout: header -> description -> 2-col split (taller chart left | horizons right)
+        # -> full-width horizon rationale panel -> horizontal detail tabs
         primary_label = (
             (recommendations.get('medium_term') or {}).get('label')
             or (recommendations.get('short_term') or {}).get('label')
             or (recommendations.get('long_term') or {}).get('label')
             or 'N/A'
         )
+
+        split_class = 'analysis-main-split' if price_chart_html else 'analysis-main-split no-chart'
 
         return (
             f"<div class='analysis-block stock-card' data-ticker='{ticker}'>"
@@ -431,24 +823,21 @@ class FormattingService:
             f"<div style='margin-left:auto;display:flex;align-items:center;gap:8px;'>{self.heatmap(primary_label)}</div>"
             f"</div>"
 
+            f"{description_html}"
+            f"<div class='{split_class}'>"
             f"{price_chart_html}"
-            f"{ownership_html}"
-            f"{insider_html}"
-            f"{dividend_html}"
-            f"{peer_html}"
-
-            # Recommendations remain a first-class section so they visually match other blocks
-            f"<div class='rec-section-wrap' style='margin-top:0.9rem;'>{recommendations_html}</div>"
-
-            f"{news_html}"
+            f"<div class='rec-section-wrap'>{recommendations_html}</div>"
+            f"</div>"
+            f"{horizon_panels_html}"
+            f"{detail_tabs_html}"
             f"</div>"
         )
 
     @staticmethod
-    def _safe_call(fn, *args, fallback=''):
+    def _safe_call(fn, *args, fallback='', **kwargs):
         """Run formatter step defensively so one bad field doesn't drop the whole card."""
         try:
-            return fn(*args)
+            return fn(*args, **kwargs)
         except Exception:
             return fallback
     
@@ -499,8 +888,13 @@ class FormattingService:
 
         return ''
     
-    def _format_price_chart(self, ticker: str, price_history: Dict[str, Any]) -> str:
-        """Format price chart section"""
+    def _format_price_chart(
+        self,
+        ticker: str,
+        price_history: Dict[str, Any],
+        card_uid: Optional[str] = None,
+    ) -> str:
+        """Format expanded price chart section with embedded 1M JSON payload."""
         if not isinstance(price_history, dict):
             return ''
 
@@ -520,37 +914,54 @@ class FormattingService:
 
         if not valid_points:
             return ''
+
+        uid = card_uid or uuid.uuid4().hex[:8]
+        safe_ticker = re.sub(r'[^A-Za-z0-9_]', '_', str(ticker or 'stock'))
+        escaped_ticker = html.escape(str(ticker or ''), quote=True)
+        chart_id = f"chart_{safe_ticker}_{uid}"
+
         first_price = valid_points[0][1]
         last_price = valid_points[-1][1]
         overall_change = last_price - first_price
         overall_change_pct = (overall_change / first_price) * 100 if first_price else 0.0
         change_color = '#10b981' if overall_change >= 0 else '#ef4444'
-        change_symbol = '+' if overall_change >= 0 else ''
+        pct_sign = '+' if overall_change >= 0 else ''
+        dollar_sign = '+' if overall_change >= 0 else '-'
         perf_class = 'positive' if overall_change >= 0 else 'negative'
-        
-        chart_id = f"chart_{ticker.replace('.', '_')}_{int(time.time() * 1000)}"
+
+        initial_json = json.dumps({
+            "period": "1mo",
+            "dates": [str(d) for d, _ in valid_points],
+            "prices": [p for _, p in valid_points],
+        })
+        escaped_initial_json = html.escape(initial_json, quote=True)
 
         return (
-            f"<div class=\"perf-bar {perf_class}\">"
-            f"<span>"
-            f"<b>30-Day:</b>"
-            f"<span style=\"color:{change_color};font-weight:600;\">{change_symbol}{overall_change_pct:.2f}% ({change_symbol}${overall_change:.2f})</span>"
-            f"</span>"
-            f"<button class=\"toggle-chart-btn\" data-chart-id=\"{chart_id}\" data-ticker=\"{ticker}\" onclick=\"toggleChart(this)\">"
-            f"<span id=\"btn_{chart_id}\">Chart</span>"
-            f"</button>"
-            f"</div>"
-            f"<div id=\"{chart_id}\" class=\"chart-container\" style=\"display:none;\">"
-            f"<div style=\"display:flex;justify-content:center;margin-bottom:0.75rem;\">"
-            f"<div class=\"period-control\">"
-            f"<button class=\"period-btn\" data-period=\"1d\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\" onclick=\"changePeriod(this)\">1D</button>"
-            f"<button class=\"period-btn\" data-period=\"5d\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\" onclick=\"changePeriod(this)\">5D</button>"
-            f"<button class=\"period-btn active\" data-period=\"1mo\" data-ticker=\"{ticker}\" data-chart-id=\"{chart_id}\" onclick=\"changePeriod(this)\">1M</button>"
-            f"</div>"
-            f"</div>"
-            f"<canvas id=\"canvas_{chart_id}\" style=\"width:100%;height:250px;\"></canvas>"
-            f"<div id=\"loading_{chart_id}\" style=\"text-align:center;padding:20px;color:var(--text-3,#64748b);display:none;\">Loading chart...</div>"
-            f"</div>"
+            '<div class="chart-section">'
+            f'<div class="perf-bar chart-header-bar {perf_class}">'
+            f'<span class="chart-delta" id="delta_{chart_id}">'
+            '<b class="chart-delta-period">1M:</b> '
+            f'<span class="chart-delta-value" style="color:{change_color};font-weight:600;">'
+            f'{pct_sign}{overall_change_pct:.2f}% ({dollar_sign}${abs(overall_change):.2f})'
+            '</span>'
+            '</span>'
+            '<div class="period-control" role="group" aria-label="Chart timeframe">'
+            f'<button type="button" class="period-btn" data-period="1d" data-ticker="{escaped_ticker}" data-chart-id="{chart_id}">1D</button>'
+            f'<button type="button" class="period-btn" data-period="5d" data-ticker="{escaped_ticker}" data-chart-id="{chart_id}">5D</button>'
+            f'<button type="button" class="period-btn active" data-period="1mo" data-ticker="{escaped_ticker}" data-chart-id="{chart_id}">1M</button>'
+            f'<button type="button" class="period-btn" data-period="3mo" data-ticker="{escaped_ticker}" data-chart-id="{chart_id}">3M</button>'
+            f'<button type="button" class="period-btn" data-period="6mo" data-ticker="{escaped_ticker}" data-chart-id="{chart_id}">6M</button>'
+            f'<button type="button" class="period-btn" data-period="1y" data-ticker="{escaped_ticker}" data-chart-id="{chart_id}">1Y</button>'
+            '</div>'
+            f'<button type="button" class="toggle-chart-btn" data-action="toggle-chart" data-chart-id="{chart_id}" data-ticker="{escaped_ticker}" aria-expanded="true" aria-controls="{chart_id}">'
+            f'<span id="btn_{chart_id}">Hide ▴</span>'
+            '</button>'
+            '</div>'
+            f'<div id="{chart_id}" class="chart-container" data-auto-init="true" data-ticker="{escaped_ticker}" data-default-period="1mo" data-initial-chart="{escaped_initial_json}">'
+            f'<canvas id="canvas_{chart_id}" class="chart-canvas"></canvas>'
+            f'<div id="loading_{chart_id}" class="chart-loading" style="display:none;">Loading chart...</div>'
+            '</div>'
+            '</div>'
         )
 
     def _format_news(self, news_result: Dict[str, Any]) -> str:
@@ -611,47 +1022,37 @@ class FormattingService:
             f"</div>"
         )
 
-    def _format_recommendations(self, recommendations: Dict[str, Any]) -> str:
-        """Format recommendations section"""
+    def _format_recommendations_parts(
+        self,
+        recommendations: Dict[str, Any],
+        card_uid: Optional[str] = None,
+    ) -> Tuple[str, str]:
+        """Build (recommendations_controls_html, horizon_panels_html) for split or stacked layout."""
         if not isinstance(recommendations, dict):
-            return ''
+            return '', ''
 
+        uid = card_uid or uuid.uuid4().hex[:8]
         short = recommendations.get('short_term') or {}
         medium = recommendations.get('medium_term') or {}
         long = recommendations.get('long_term') or {}
-        fundamental = recommendations.get('fundamental') or {}
-        technical = recommendations.get('technical') or {}
-        sentiment = recommendations.get('sentiment') or {}
-        
-        # Extract fundamental, technical, and sentiment summaries
-        fund_summary = str(fundamental.get('summary', '') or '')
-        tech_summary = str(technical.get('summary', '') or '')
-        sentiment_summary = str(sentiment.get('summary', '') or '')
-        
+
         # Parse short-term summary (technical + sentiment)
         short_summary = str(short.get('summary', '') or '')
-        short_tech = ''
-        short_sentiment = ''
-        
-        if '|' in short_summary:
-            short_parts = self._parse_summary_sections(short_summary)
-            short_tech = short_parts.get('technical', '')
-            short_sentiment = short_parts.get('sentiment', '')
+        short_parts = self._parse_summary_sections(short_summary)
+        short_tech = short_parts['technical']
+        short_sentiment = short_parts['sentiment']
+        if not any(short_parts.values()):
+            short_tech = short_summary
 
-        short_tech = self._clean_reason_summary(short_tech or short_summary, 'technical')
+        short_tech = self._clean_reason_summary(short_tech, 'technical')
         short_sentiment = self._clean_reason_summary(short_sentiment, 'sentiment')
-        
+
         # Parse medium-term summary (fundamental + technical + sentiment)
         medium_summary = str(medium.get('summary', '') or '')
-        medium_fund = ''
-        medium_tech = ''
-        medium_sentiment = ''
-        
-        if '|' in medium_summary:
-            medium_parts = self._parse_summary_sections(medium_summary)
-            medium_fund = medium_parts.get('fundamental', '')
-            medium_tech = medium_parts.get('technical', '')
-            medium_sentiment = medium_parts.get('sentiment', '')
+        medium_parts = self._parse_summary_sections(medium_summary)
+        medium_fund = medium_parts['fundamental']
+        medium_tech = medium_parts['technical']
+        medium_sentiment = medium_parts['sentiment']
 
         if not (medium_fund or medium_tech or medium_sentiment) and medium_summary:
             medium_tech = medium_summary
@@ -659,18 +1060,13 @@ class FormattingService:
         medium_fund = self._clean_reason_summary(medium_fund, 'fundamental')
         medium_tech = self._clean_reason_summary(medium_tech, 'technical')
         medium_sentiment = self._clean_reason_summary(medium_sentiment, 'sentiment')
-        
+
         # Parse long-term summary (fundamental + technical + sentiment)
         long_summary = str(long.get('summary', '') or '')
-        long_fund = ''
-        long_tech = ''
-        long_sentiment = ''
-        
-        if '|' in long_summary:
-            long_parts = self._parse_summary_sections(long_summary)
-            long_fund = long_parts.get('fundamental', '')
-            long_tech = long_parts.get('technical', '')
-            long_sentiment = long_parts.get('sentiment', '')
+        long_parts = self._parse_summary_sections(long_summary)
+        long_fund = long_parts['fundamental']
+        long_tech = long_parts['technical']
+        long_sentiment = long_parts['sentiment']
 
         if not (long_fund or long_tech or long_sentiment) and long_summary:
             long_tech = long_summary
@@ -678,78 +1074,117 @@ class FormattingService:
         long_fund = self._clean_reason_summary(long_fund, 'fundamental')
         long_tech = self._clean_reason_summary(long_tech, 'technical')
         long_sentiment = self._clean_reason_summary(long_sentiment, 'sentiment')
-        
-        blocks = [
-            self.expand_block(
+
+        horizons = [
+            (
+                'short',
                 'Short-term (1 week)',
+                'Short-term',
+                '1W',
                 short.get('label', 'N/A'),
-                self.heatmap(short.get('label', 'N/A')),
-                '',  # bullets placeholder
-                1,
-                fundamental_summary='',
-                technical_summary=short_tech,
-                sentiment_summary=short_sentiment
+                '',
+                short_tech,
+                short_sentiment,
             ),
-            self.expand_block(
+            (
+                'medium',
                 'Medium-term (3 months)',
+                'Medium-term',
+                '3M',
                 medium.get('label', 'N/A'),
-                self.heatmap(medium.get('label', 'N/A')),
-                '',  # bullets placeholder
-                2,
-                fundamental_summary=medium_fund,
-                technical_summary=medium_tech,
-                sentiment_summary=medium_sentiment
+                medium_fund,
+                medium_tech,
+                medium_sentiment,
             ),
-            self.expand_block(
+            (
+                'long',
                 'Long-term (6-12 months)',
+                'Long-term',
+                '6-12M',
                 long.get('label', 'N/A'),
-                self.heatmap(long.get('label', 'N/A')),
-                '',  # bullets placeholder
-                3,
-                fundamental_summary=long_fund,
-                technical_summary=long_tech,
-                sentiment_summary=long_sentiment  # Only show if explicitly in long-term summary (not fallback)
-            )
+                long_fund,
+                long_tech,
+                long_sentiment,
+            ),
         ]
 
-        risk_note = (
-            "<div class='horizon-risk-note'>"
-            "Signals can change quickly after earnings releases, guidance updates, and macro shocks."
-            "</div>"
+        buttons_html: List[str] = []
+        panels_html: List[str] = []
+        for key, term_full, term_short, window_short, label, fund_s, tech_s, sent_s in horizons:
+            badge_html = self.heatmap(label)
+            reasons_html = self._build_horizon_reasons_html(
+                term_full,
+                fundamental_summary=fund_s,
+                technical_summary=tech_s,
+                sentiment_summary=sent_s,
+                empty_fallback='No detailed rationale available for this horizon.',
+            )
+            buttons_html.append(
+                f'<button type="button" class="horizon-btn" role="tab" '
+                f'id="tab_{uid}_{key}" aria-selected="false" '
+                f'aria-controls="panel_{uid}_{key}" data-tab-target="panel_{uid}_{key}" '
+                f'data-horizon="{key}">'
+                '<span class="horizon-btn-top">'
+                f'<span class="horizon-btn-term">{term_short}</span>'
+                f'<span class="horizon-btn-window">{window_short}</span>'
+                '</span>'
+                '<span class="horizon-btn-bottom">'
+                f'{badge_html}'
+                '<span class="horizon-btn-chevron" aria-hidden="true">'
+                '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
+                '<polyline points="6 9 12 15 18 9"></polyline>'
+                '</svg>'
+                '</span>'
+                '</span>'
+                '</button>'
+            )
+            panels_html.append(
+                f'<div id="panel_{uid}_{key}" class="horizon-panel" role="tabpanel" '
+                f'aria-labelledby="tab_{uid}_{key}" hidden>{reasons_html}</div>'
+            )
+
+        disclaimer_popover = (
+            f'<span class="horizon-disclaimer-wrap">'
+            f'<button type="button" class="horizon-disclaimer-trigger" '
+            f'data-action="toggle-disclaimer" aria-label="Signal disclaimer" '
+            f'aria-expanded="false" aria-describedby="disc_{uid}">*</button>'
+            f'<span id="disc_{uid}" class="horizon-disclaimer-popover" role="tooltip">'
+            "Signals can change quickly after earnings releases, guidance updates, and macro shocks. "
+            f"{RULES_DISCLAIMER}"
+            f'</span>'
+            f'</span>'
         )
 
-        # No preview text when collapsed — only the section title and the Show more toggle
-        preview_html = ''
-
-        full_html = ''.join(blocks)
-
-        toggle_id = f"rec_toggle_{int(time.time() * 1000)}"
-
-        # Use a simple inline JS toggle without braces to avoid f-string escaping pitfalls
-        # Use the same small 'Show more' style as other sections and a down-arrow
-        toggle_button = (
-            f"<button type='button' class='section-toggle' id='btn_{toggle_id}' "
-            f"onclick=\"var c=document.getElementById('{toggle_id}'); var b=document.getElementById('btn_{toggle_id}'); var show=c.style.display==='none'; c.style.display=show?'block':'none'; b.textContent=show?'Hide ▴':'Show more ▾';\">"
-            f"Show more ▾"
-            f"</button>"
-        )
-
-        header_html = (
-            f"<div style='display:flex;align-items:center;justify-content:space-between;gap:12px;'>"
-            f"<div class='rec-section-title'>Time Horizon Recommendations</div>"
-            f"{toggle_button}"
-            f"</div>"
-        )
-
-        return (
+        controls_html = (
             "<div class='rec-section'>"
-            f"{header_html}"
-            f"<div id='{toggle_id}' style='display:none;margin-top:0.6rem;' class='rec-full-content'>"
-            f"{full_html}"
-            f"{risk_note}"
-            f"</div>"
+            "<div class='rec-section-header'>"
+            "<div class='rec-section-title'>Time Horizon Recommendations</div>"
+            f"{disclaimer_popover}"
+            "</div>"
+            '<div class="horizon-btn-row" role="tablist" aria-label="Time horizon recommendations" data-tab-group="horizons">'
+            f'{"".join(buttons_html)}'
+            '</div>'
             "</div>"
         )
+        panels_wrap = (
+            '<div class="horizon-panels" data-panel-group="horizons">'
+            f'{"".join(panels_html)}'
+            '</div>'
+        )
+        return controls_html, panels_wrap
+
+    def _format_recommendations(
+        self,
+        recommendations: Dict[str, Any],
+        card_uid: Optional[str] = None,
+    ) -> str:
+        """Format recommendations as a 3-horizon rating strip with collapsible panels."""
+        controls_html, panels_wrap = self._format_recommendations_parts(
+            recommendations, card_uid=card_uid
+        )
+        if not controls_html:
+            return ''
+        return controls_html[:-len("</div>")] + panels_wrap + "</div>"
 
     @staticmethod
     def format_earnings_html(ticker: str, data: Dict) -> str:
@@ -866,12 +1301,14 @@ class FormattingService:
                 "BUY": "badge-buy",
                 "HOLD": "badge-hold",
                 "SELL": "badge-sell",
+                "STRONG SELL": "badge-sell",
             }
             icon_map = {
                 "STRONG BUY": "▲▲",
                 "BUY": "▲",
                 "HOLD": "◆",
                 "SELL": "▼",
+                "STRONG SELL": "▼▼",
             }
             css_class = class_map.get(label_u, "badge-na")
             icon = icon_map.get(label_u, "—")
@@ -894,6 +1331,19 @@ class FormattingService:
         if isinstance(price, (int, float)):
             price_text = f"${price:,.2f} {currency}"
 
+        description_html = ""
+        raw_desc = result_data.get("company_description", "")
+        if raw_desc or result_data.get("business_summary") or result_data.get("industry") or result_data.get("sector"):
+            display_desc, full_desc = self.build_company_description(
+                business_summary=raw_desc or result_data.get("business_summary"),
+                industry=result_data.get("industry"),
+                sector=result_data.get("sector"),
+            )
+            if display_desc:
+                escaped_display = html.escape(display_desc, quote=True)
+                escaped_full = html.escape(full_desc or display_desc, quote=True)
+                description_html = f"<p class='stock-company-desc' title='{escaped_full}'>{escaped_display}</p>"
+
         ownership = result_data.get("ownership", {})
         ownership_html = ""
         if ownership and 'institutional' in ownership:
@@ -910,12 +1360,14 @@ class FormattingService:
             f"<div class='stock-price-line'>{price_text}</div>"
             f"</div>"
             f"</div>"
+            f"{description_html}"
             f"{ownership_html}"
             f"<div class='rec-section'>"
             f"<div class='rec-section-title'>Time Horizon Recommendations</div>"
             f"{_row('Short-term (1 week)', recs.get('short_term', {}) or {})}"
             f"{_row('Medium-term (3 months)', recs.get('medium_term', {}) or {})}"
             f"{_row('Long-term (6-12 months)', recs.get('long_term', {}) or {})}"
+            f"<div class='horizon-risk-note'>{RULES_DISCLAIMER}</div>"
             f"</div>"
             f"</div>"
         )
@@ -932,11 +1384,15 @@ class FormattingService:
             analysis = _AnalysisFallback()
             analysis.ticker = ticker
             analysis.company_name = result_data.get("company_name", ticker)
+            analysis.company_description = result_data.get("company_description", "")
             analysis.quote = {
                 "data": {
                     "price": result_data.get("price"),
                     "currency": result_data.get("currency", "USD"),
                     "name": result_data.get("company_name", ticker),
+                    "business_summary": result_data.get("business_summary"),
+                    "industry": result_data.get("industry"),
+                    "sector": result_data.get("sector"),
                 }
             }
             analysis.recommendations = result_data.get("recommendations", {}) or {}

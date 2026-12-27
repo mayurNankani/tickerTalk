@@ -1,5 +1,6 @@
-from typing import Dict, Any, Optional, Tuple
-import math
+from typing import Dict, Any, Optional
+from core.analysis.recommendation_engine import derive_rating
+from src.tools.base import ResultStatus, is_finite
 from src.tools.fundamental_analysis import FundamentalAnalysis
 from src.tools.technical_analysis import TechnicalAnalysis
 from src.tools.company_search import CompanySearch
@@ -75,7 +76,7 @@ TECHNICAL_TOOLTIPS = {
     "above_sma_20": "Boolean: whether price is above the 20-period SMA (quick trend check).",
     "above_sma_50": "Boolean: whether price is above the 50-period SMA (quick trend check).",
     "above_sma_200": "Boolean: whether price is above the 200-period SMA (long-term trend check).",
-    "sma_20_cross_50": "True when SMA20 crosses above SMA50 indicating a bullish trend change (golden cross).",
+    "sma_20_cross_50": "True when SMA20 crossed above SMA50 on the latest bar.",
     "sma_50_cross_200": "True when SMA50 crosses above SMA200 indicating a major bullish trend change (golden cross)."
 }
 
@@ -87,8 +88,134 @@ def _format_value(val: Any) -> str:
     except Exception:
         return str(val)
 
+
+NOT_ENOUGH_DATA = "Not enough data to rate this horizon"
+FUNDAMENTALS_MISSING = "Company financials not available (scored as neutral)"
+TECHNICALS_MISSING = "Technical data unavailable — scored as neutral"
+SHORT_HISTORY_NOTE = "Not enough price history for a 200-day average (not counted)"
+
+# Component each horizon cannot be rated without, with the summary prefix it is reported under
+_HORIZON_REQUIRES = {
+    "short": ("technical", "Technical"),
+    "medium": ("fundamental", "Fundamentals"),
+    "long": ("fundamental", "Fundamentals"),
+}
+
+
+def horizon_label(score: float) -> str:
+    """Horizon badge label, using the recommendation engine thresholds."""
+    return derive_rating(score).upper()
+
+
+def has_horizon_data(horizon: str, fundamental: Dict[str, Any], technical: Dict[str, Any]) -> bool:
+    components = {"fundamental": fundamental, "technical": technical}
+    return components[_HORIZON_REQUIRES[horizon][0]].get("has_data", True)
+
+
+def _reason_items(summary: str) -> list[str]:
+    """Split component summary into individual reason items."""
+    text = (summary or "").strip()
+    if not text:
+        return []
+    return [item.strip() for item in text.split(",") if item.strip()]
+
+
+def _select_horizon_items(section: str, horizon: str, summary: str) -> str:
+    """Pick the most relevant subset of reason items for the requested horizon."""
+    items = _reason_items(summary)
+    if section == "technical" and horizon != "long":
+        # The 200-day note only matters for the long-term view.
+        items = [item for item in items if item != SHORT_HISTORY_NOTE]
+    if not items:
+        return ""
+
+    if section == "fundamental" and horizon == "medium":
+        # Medium term should lean toward valuation + growth/execution.
+        return ", ".join(items[:2])
+
+    if section == "fundamental" and horizon == "long":
+        # Long term should lean toward durability/quality first.
+        quality_terms = (
+            "debt", "liquidity", "margin", "roe", "book value", "current ratio"
+        )
+        quality_items = [item for item in items if any(term in item.lower() for term in quality_terms)]
+        chosen = quality_items[:2] or items[-2:]
+        return ", ".join(chosen)
+
+    if section == "technical" and horizon == "medium":
+        # Medium term should favor actionable momentum/trend confirmation.
+        medium_terms = ("macd", "rsi", "adx", "sma20", "sma50", "stochastic", "mfi")
+        medium_items = [item for item in items if any(term in item.lower() for term in medium_terms)]
+        chosen = medium_items[:2] or items[:2]
+        return ", ".join(chosen)
+
+    if section == "technical" and horizon == "long":
+        # Long term should favor structural trend markers.
+        long_terms = ("sma200", "200-day", "golden cross", "long-term uptrend", "long-term downtrend")
+        long_items = [item for item in items if any(term in item.lower() for term in long_terms)]
+        return ", ".join(long_items[:2])
+
+    if section == "sentiment" and horizon == "medium":
+        return ", ".join(items[:1])
+
+    return ", ".join(items)
+
+
+def _horizon_reason(section: str, horizon: str, summary: str) -> str:
+    """Wrap component summaries with horizon-specific framing so each horizon reads differently."""
+    if summary in (FUNDAMENTALS_MISSING, TECHNICALS_MISSING):
+        return summary
+    text = _select_horizon_items(section, horizon, summary)
+    if not text:
+        return ""
+
+    if section == "technical" and horizon == "short":
+        return f"Near-term momentum setup: {text}"
+    if section == "sentiment" and horizon == "short":
+        return f"News tone (past 7 days): {text}"
+
+    if section == "fundamental" and horizon == "medium":
+        return f"Fundamental setup for the next quarter: {text}"
+    if section == "technical" and horizon == "medium":
+        return f"Trend confirmation over the next few months: {text}"
+    if section == "sentiment" and horizon == "medium":
+        return f"Sentiment tailwind/headwind for medium term: {text}"
+
+    if section == "fundamental" and horizon == "long":
+        return f"Long-horizon business quality and valuation: {text}"
+    if section == "technical" and horizon == "long":
+        return f"Primary trend structure for 6-12 months: {text}"
+
+    return text
+
+
+def build_horizon_summaries(
+    fundamental: Dict[str, Any], technical: Dict[str, Any], sentiment: Dict[str, Any]
+) -> Dict[str, str]:
+    """Build the 'Section: reasons | Section: reasons' summary for each horizon."""
+    components = {"fundamental": fundamental, "technical": technical, "sentiment": sentiment}
+    layout = {
+        "short": (("technical", "Technical"), ("sentiment", "Sentiment")),
+        "medium": (("fundamental", "Fundamentals"), ("technical", "Technical"), ("sentiment", "Sentiment")),
+        "long": (("fundamental", "Fundamentals"), ("technical", "Technical")),
+    }
+
+    summaries = {}
+    for horizon, sections in layout.items():
+        if not has_horizon_data(horizon, fundamental, technical):
+            summaries[horizon] = f"{_HORIZON_REQUIRES[horizon][1]}: {NOT_ENOUGH_DATA}"
+            continue
+        parts = []
+        for section, title in sections:
+            text = _horizon_reason(section, horizon, components[section].get("summary", ""))
+            if text:
+                parts.append(f"{title}: {text}")
+        summaries[horizon] = " | ".join(parts)
+    return summaries
+
+
 class StockAnalysisAgentImproved:
-    """Improved stock analysis with weighted scoring, sector adjustments, and confidence metrics"""
+    """Stock analysis with weighted scoring and data-coverage metrics"""
     
     def __init__(self):
         self.fundamental_analyzer = FundamentalAnalysis()
@@ -135,7 +262,8 @@ class StockAnalysisAgentImproved:
             for k in fkeys:
                 v = fundamental_results.get(k)
                 if v is not None:
-                    fundamental_summary.append(f"{k}: {_format_value(v)} — {FUNDAMENTAL_TOOLTIPS.get(k, '')}")
+                    value = f"{v:.2f}x" if k == "debt_to_equity" else _format_value(v)
+                    fundamental_summary.append(f"{k}: {value} — {FUNDAMENTAL_TOOLTIPS.get(k, '')}")
         else:
             if isinstance(fundamental_results, dict) and fundamental_results.get("error"):
                 fundamental_summary.append(f"error: {fundamental_results.get('error')}")
@@ -171,80 +299,12 @@ class StockAnalysisAgentImproved:
         # For now, use default weights
         return SECTOR_WEIGHTS["default"]
 
-    def _reason_items(self, summary: str) -> list[str]:
-        """Split component summary into individual reason items."""
-        text = (summary or "").strip()
-        if not text:
-            return []
-        return [item.strip() for item in text.split(",") if item.strip()]
-
-    def _select_horizon_items(self, section: str, horizon: str, summary: str) -> str:
-        """Pick the most relevant subset of reason items for the requested horizon."""
-        items = self._reason_items(summary)
-        if not items:
-            return ""
-
-        if section == "fundamental" and horizon == "medium":
-            # Medium term should lean toward valuation + growth/execution.
-            return ", ".join(items[:2])
-
-        if section == "fundamental" and horizon == "long":
-            # Long term should lean toward durability/quality first.
-            quality_terms = (
-                "debt", "liquidity", "margin", "roe", "book value", "current ratio"
-            )
-            quality_items = [item for item in items if any(term in item.lower() for term in quality_terms)]
-            chosen = quality_items[:2] or items[-2:]
-            return ", ".join(chosen)
-
-        if section == "technical" and horizon == "medium":
-            # Medium term should favor actionable momentum/trend confirmation.
-            medium_terms = ("macd", "rsi", "adx", "sma20", "sma50", "stochastic", "mfi")
-            medium_items = [item for item in items if any(term in item.lower() for term in medium_terms)]
-            chosen = medium_items[:2] or items[:2]
-            return ", ".join(chosen)
-
-        if section == "technical" and horizon == "long":
-            # Long term should favor structural trend markers.
-            long_terms = ("sma200", "golden cross", "major golden cross", "long-term uptrend", "long-term downtrend")
-            long_items = [item for item in items if any(term in item.lower() for term in long_terms)]
-            return ", ".join(long_items[:2])
-
-        if section == "sentiment" and horizon == "medium":
-            return ", ".join(items[:1])
-
-        return ", ".join(items)
-
-    def _horizon_reason(self, section: str, horizon: str, summary: str) -> str:
-        """Wrap component summaries with horizon-specific framing so each horizon reads differently."""
-        text = self._select_horizon_items(section, horizon, summary)
-        if not text:
-            return ""
-
-        if section == "technical" and horizon == "short":
-            return f"Near-term momentum setup: {text}"
-        if section == "sentiment" and horizon == "short":
-            return f"News-driven catalyst bias (1-4 weeks): {text}"
-
-        if section == "fundamental" and horizon == "medium":
-            return f"Fundamental setup for the next quarter: {text}"
-        if section == "technical" and horizon == "medium":
-            return f"Trend confirmation over the next few months: {text}"
-        if section == "sentiment" and horizon == "medium":
-            return f"Sentiment tailwind/headwind for medium term: {text}"
-
-        if section == "fundamental" and horizon == "long":
-            return f"Long-horizon business quality and valuation: {text}"
-        if section == "technical" and horizon == "long":
-            return f"Primary trend structure for 6-12 months: {text}"
-
-        return text
-
     def get_fundamental_recommendation(self, fundamental_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Generate recommendation based on fundamental analysis using weighted, continuous scoring.
         
-        Returns a dict with: 'label', 'summary', 'score' (0-100), 'confidence' (0-100)
+        Returns a dict with: 'label', 'summary', 'score' (0-100), 'confidence' (0-100),
+        'has_data' (False when nothing could be scored)
         """
         try:
             total_score = 0
@@ -385,8 +445,9 @@ class StockAnalysisAgentImproved:
             health_max = 0
             
             # Debt-to-Equity
-            if fundamental_data.get('debt_to_equity') is not None:
-                de = fundamental_data['debt_to_equity']
+            de = fundamental_data.get('debt_to_equity')
+            has_de = is_finite(de) and de >= 0
+            if has_de:
                 if de < 0.3:
                     de_score = 1.0
                 elif de < 0.5:
@@ -405,9 +466,9 @@ class StockAnalysisAgentImproved:
                 health_score += de_score * 3.5
                 health_max += 3.5
                 if de_score >= 0.85:
-                    reasons.append(f"Low debt-to-equity ({_format_value(de)})")
+                    reasons.append(f"Low debt-to-equity ({de:.2f}x)")
                 elif de_score <= 0.4:
-                    reasons.append(f"High debt-to-equity ({_format_value(de)})")
+                    reasons.append(f"High debt-to-equity ({de:.2f}x)")
             
             # Current Ratio - Liquidity
             if fundamental_data.get('current_ratio'):
@@ -548,7 +609,7 @@ class StockAnalysisAgentImproved:
                 1 if fundamental_data.get('peg_ratio') else 0,
                 1 if fundamental_data.get('revenue_growth') is not None else 0,
                 1 if fundamental_data.get('earnings_growth') is not None else 0,
-                1 if fundamental_data.get('debt_to_equity') is not None else 0,
+                1 if has_de else 0,
                 1 if fundamental_data.get('current_ratio') else 0,
                 1 if fundamental_data.get('profit_margins') is not None else 0,
                 1 if fundamental_data.get('return_on_equity') is not None else 0,
@@ -568,6 +629,8 @@ class StockAnalysisAgentImproved:
                 label = "STRONG SELL"
 
             # Build summary
+            if max_possible_score <= 0:
+                return self._missing_component(FUNDAMENTALS_MISSING)
             if reasons:
                 summary = ", ".join(reasons)
             else:
@@ -577,55 +640,61 @@ class StockAnalysisAgentImproved:
                 "label": label,
                 "summary": summary,
                 "score": round(normalized_score, 1),
-                "confidence": round(confidence, 1)
+                "confidence": round(confidence, 1),
+                "has_data": True
             }
                 
         except Exception as e:
             print(f"Error in fundamental recommendation: {e}")
-            return {"label": "HOLD", "summary": "Error computing fundamental recommendation.", "score": 50, "confidence": 0}
+            return self._missing_component(FUNDAMENTALS_MISSING)
+
+    @staticmethod
+    def _missing_component(summary: str) -> Dict[str, Any]:
+        """Neutral score for the composite, clearly marked so it never reads as a HOLD."""
+        return {"label": "N/A", "summary": summary, "score": 50, "confidence": 0, "has_data": False}
 
     def get_technical_recommendation(self, technical_data: Dict[str, Any]) -> Dict[str, Any]:
         """
         Generate recommendation based on technical analysis using weighted scoring.
         
-        Returns a dict with: 'label', 'summary', 'score' (0-100), 'confidence' (0-100)
+        Indicators without a finite value are left out of the score and the coverage count.
+
+        Returns a dict with: 'label', 'summary', 'score' (0-100), 'confidence' (0-100),
+        'has_data' (False when nothing could be scored)
         """
         try:
             total_score = 0
             max_possible_score = 0
+            indicators_available = 0
             reasons = []
             
             # ===== MOMENTUM INDICATORS =====
             
             # RSI - Weighted by strength of signal
-            if technical_data.get('rsi'):
-                rsi = technical_data['rsi']
+            rsi = technical_data.get('rsi')
+            if is_finite(rsi):
                 # Calculate distance from extremes (30 and 70)
-                if rsi < 30:  # Oversold
-                    rsi_score = 1.0 - (rsi / 30) * 0.3  # More oversold = higher score
-                    total_score += rsi_score * 5.0
+                if rsi < 30:  # Oversold: 0.8 at 30, rising to 1.0 at 0
+                    rsi_score = 0.8 + (30 - rsi) / 30 * 0.2
                     reasons.append(f"RSI oversold ({_format_value(rsi)})")
                 elif rsi < 40:
                     rsi_score = 0.6 + (40 - rsi) * 0.02
-                    total_score += rsi_score * 5.0
                 elif rsi > 70:  # Overbought
                     rsi_score = max(0, 0.3 - (rsi - 70) * 0.02)
-                    total_score += rsi_score * 5.0
                     reasons.append(f"RSI overbought ({_format_value(rsi)})")
                 elif rsi > 60:
                     rsi_score = 0.6 - (rsi - 60) * 0.02
-                    total_score += rsi_score * 5.0
                 else:  # Neutral zone 40-60
                     rsi_score = 0.5
-                    total_score += rsi_score * 5.0
                 
+                total_score += rsi_score * 5.0
                 max_possible_score += 5.0
+                indicators_available += 1
             
             # Stochastic - More nuanced crossover analysis
-            if technical_data.get('stoch_k') and technical_data.get('stoch_d'):
-                stoch_k = technical_data['stoch_k']
-                stoch_d = technical_data['stoch_d']
-                
+            stoch_k = technical_data.get('stoch_k')
+            stoch_d = technical_data.get('stoch_d')
+            if is_finite(stoch_k) and is_finite(stoch_d):
                 # Level scoring
                 if stoch_k < 20 and stoch_d < 20:
                     level_score = 1.0
@@ -650,66 +719,60 @@ class StockAnalysisAgentImproved:
                 stoch_combined = (level_score * 0.6 + cross_score * 0.4)
                 total_score += stoch_combined * 4.0
                 max_possible_score += 4.0
+                indicators_available += 1
             
             # MFI (Money Flow Index)
-            if technical_data.get('mfi'):
-                mfi = technical_data['mfi']
+            mfi = technical_data.get('mfi')
+            if is_finite(mfi):
                 if mfi < 20:
                     mfi_score = 1.0
-                    total_score += mfi_score * 4.0
                     reasons.append(f"MFI oversold ({_format_value(mfi)})")
                 elif mfi < 30:
                     mfi_score = 0.7 + (30 - mfi) * 0.03
-                    total_score += mfi_score * 4.0
                 elif mfi > 80:
                     mfi_score = 0.0
-                    total_score += mfi_score * 4.0
                     reasons.append(f"MFI overbought ({_format_value(mfi)})")
                 elif mfi > 70:
                     mfi_score = 0.3 - (mfi - 70) * 0.03
-                    total_score += mfi_score * 4.0
                 else:
                     mfi_score = 0.5
-                    total_score += mfi_score * 4.0
                 
+                total_score += mfi_score * 4.0
                 max_possible_score += 4.0
+                indicators_available += 1
             
             # ===== TREND INDICATORS =====
             
-            # MACD - Histogram strength matters
-            if all(key in technical_data for key in ['macd', 'macd_signal', 'macd_hist']):
-                macd_hist = technical_data['macd_hist']
-                
+            # MACD - Histogram strength relative to price, so share price level does not matter
+            macd_hist = technical_data.get('macd_hist')
+            price = technical_data.get('current_price')
+            if is_finite(macd_hist) and is_finite(price) and price > 0:
+                strength = min(0.4, abs(macd_hist) / price * 100 * 0.1)
                 if macd_hist > 0:
-                    # Bullish - stronger histogram = better score
-                    macd_score = 0.6 + min(0.4, abs(macd_hist) * 0.1)
-                    if technical_data['macd'] > technical_data['macd_signal']:
-                        reasons.append("MACD bullish crossover")
+                    macd_score = 0.6 + strength
+                    reasons.append("MACD above its signal line")
+                elif macd_hist < 0:
+                    macd_score = 0.4 - strength
+                    reasons.append("MACD below its signal line")
                 else:
-                    # Bearish
-                    macd_score = 0.4 - min(0.4, abs(macd_hist) * 0.1)
-                    if technical_data['macd'] < technical_data['macd_signal']:
-                        reasons.append("MACD bearish crossover")
+                    macd_score = 0.5
                 
                 total_score += macd_score * 5.0
                 max_possible_score += 5.0
+                indicators_available += 1
             
             # ADX - Trend strength
-            if technical_data.get('adx'):
-                adx = technical_data['adx']
-                adx_pos = technical_data.get('adx_positive', 0)
-                adx_neg = technical_data.get('adx_negative', 0)
-                
+            adx = technical_data.get('adx')
+            adx_pos = technical_data.get('adx_positive')
+            adx_neg = technical_data.get('adx_negative')
+            if is_finite(adx) and is_finite(adx_pos) and is_finite(adx_neg):
                 # Only strong trends matter (ADX > 25)
                 if adx > 25:
+                    trend_strength = min(1.0, (adx - 25) / 25)
                     if adx_pos > adx_neg:
-                        # Strong uptrend
-                        trend_strength = min(1.0, (adx - 25) / 25)
                         adx_score = 0.6 + trend_strength * 0.4
                         reasons.append(f"Strong uptrend (ADX={_format_value(adx)})")
                     else:
-                        # Strong downtrend
-                        trend_strength = min(1.0, (adx - 25) / 25)
                         adx_score = 0.4 - trend_strength * 0.4
                         reasons.append(f"Strong downtrend (ADX={_format_value(adx)})")
                 else:
@@ -717,6 +780,7 @@ class StockAnalysisAgentImproved:
                 
                 total_score += adx_score * 4.5
                 max_possible_score += 4.5
+                indicators_available += 1
             
             # Moving Averages - Position and crossovers
             ma_score = 0
@@ -730,6 +794,7 @@ class StockAnalysisAgentImproved:
                     ma_score += 0.3 * 2.0
                     reasons.append("Price below SMA20")
                 ma_weight += 2.0
+                indicators_available += 1
             
             if technical_data.get('above_sma_50') is not None:
                 if technical_data['above_sma_50']:
@@ -739,6 +804,7 @@ class StockAnalysisAgentImproved:
                     ma_score += 0.25 * 2.5
                     reasons.append("Price below SMA50")
                 ma_weight += 2.5
+                indicators_available += 1
             
             # SMA 200 - Long-term trend (important for all timeframes)
             if technical_data.get('above_sma_200') is not None:
@@ -749,15 +815,16 @@ class StockAnalysisAgentImproved:
                     ma_score += 0.2 * 3.0
                     reasons.append("Price below SMA200 (long-term downtrend)")
                 ma_weight += 3.0
+                indicators_available += 1
             
-            if technical_data.get('sma_20_cross_50'):  # Golden Cross
+            if technical_data.get('sma_20_cross_50'):
                 ma_score += 1.0 * 3.0
-                reasons.append("Golden cross (SMA20 > SMA50)")
+                reasons.append("SMA20 crossed above SMA50 on latest bar")
                 ma_weight += 3.0
             
-            if technical_data.get('sma_50_cross_200'):  # Major Golden Cross
+            if technical_data.get('sma_50_cross_200'):
                 ma_score += 1.0 * 4.0
-                reasons.append("Major golden cross (SMA50 > SMA200)")
+                reasons.append("Golden cross: SMA50 crossed above SMA200 on latest bar")
                 ma_weight += 4.0
             
             if ma_weight > 0:
@@ -767,13 +834,10 @@ class StockAnalysisAgentImproved:
             # ===== VOLATILITY INDICATORS =====
             
             # Bollinger Bands
-            if all(key in technical_data for key in ['current_price', 'bb_upper', 'bb_lower', 'bb_width']):
-                price = technical_data['current_price']
-                bb_upper = technical_data['bb_upper']
-                bb_lower = technical_data['bb_lower']
-                bb_width = technical_data['bb_width']
-                bb_middle = (bb_upper + bb_lower) / 2
-                
+            bb_upper = technical_data.get('bb_upper')
+            bb_lower = technical_data.get('bb_lower')
+            bb_width = technical_data.get('bb_width')
+            if all(is_finite(v) for v in (price, bb_upper, bb_lower, bb_width)):
                 # Position within bands
                 if price < bb_lower:
                     bb_position_score = 1.0  # Oversold
@@ -790,7 +854,7 @@ class StockAnalysisAgentImproved:
                     else:
                         bb_position_score = 0.5
                 
-                # Volatility adjustment - high volatility reduces confidence
+                # High volatility weakens the signal by pulling it toward neutral
                 if bb_width > 0.2:  # High volatility
                     volatility_factor = 0.7
                 elif bb_width > 0.1:
@@ -798,27 +862,17 @@ class StockAnalysisAgentImproved:
                 else:
                     volatility_factor = 1.0
                 
-                total_score += bb_position_score * 3.5 * volatility_factor
+                adjusted_score = 0.5 + (bb_position_score - 0.5) * volatility_factor
+                total_score += adjusted_score * 3.5
                 max_possible_score += 3.5
+                indicators_available += 1
             
             # ===== CALCULATE FINAL SCORE =====
-            if max_possible_score > 0:
-                normalized_score = (total_score / max_possible_score) * 100
-            else:
-                normalized_score = 50
+            if max_possible_score <= 0:
+                return self._missing_component(TECHNICALS_MISSING)
+            normalized_score = (total_score / max_possible_score) * 100
             
-            # Calculate confidence
-            indicators_available = sum([
-                1 if technical_data.get('rsi') else 0,
-                1 if technical_data.get('stoch_k') else 0,
-                1 if technical_data.get('mfi') else 0,
-                1 if technical_data.get('macd') else 0,
-                1 if technical_data.get('adx') else 0,
-                1 if technical_data.get('above_sma_20') is not None else 0,
-                1 if technical_data.get('above_sma_50') is not None else 0,
-                1 if technical_data.get('above_sma_200') is not None else 0,
-                1 if technical_data.get('bb_lower') else 0,
-            ])
+            # Calculate data coverage
             confidence = min(100, (indicators_available / 9) * 100)
             
             # Map to label - adjusted for more decisive recommendations
@@ -834,25 +888,22 @@ class StockAnalysisAgentImproved:
                 label = "STRONG SELL"
 
             # Build summary
-            if reasons:
-                summary = ", ".join(reasons)
-            else:
-                summary = "No strong technical signals detected."
+            if not reasons:
+                reasons.append("No strong technical signals detected.")
+            if 'above_sma_200' in technical_data and technical_data['above_sma_200'] is None:
+                reasons.append(SHORT_HISTORY_NOTE)
 
             return {
                 "label": label,
-                "summary": summary,
+                "summary": ", ".join(reasons),
                 "score": round(normalized_score, 1),
-                "confidence": round(confidence, 1)
+                "confidence": round(confidence, 1),
+                "has_data": True
             }
                 
         except Exception as e:
-            return {
-                "label": "HOLD",
-                "summary": f"Technical analysis error: {str(e)}",
-                "score": 50,
-                "confidence": 0
-            }
+            print(f"Error in technical recommendation: {e}")
+            return self._missing_component(TECHNICALS_MISSING)
     
     def _get_sentiment_recommendation(self, ticker: str) -> Dict[str, Any]:
         """
@@ -862,56 +913,43 @@ class StockAnalysisAgentImproved:
             ticker: Stock ticker symbol
             
         Returns:
-            Dict with sentiment score (0-100), label, summary, and confidence
+            Dict with sentiment score (0-100), label, summary, confidence and has_data
         """
+        def _neutral(summary: str) -> Dict[str, Any]:
+            return {"label": "NEUTRAL", "summary": summary, "score": 50, "confidence": 0, "has_data": False}
+
         try:
             # Check if sentiment analyzer is available
             if not self.sentiment_analyzer.is_available():
-                return {
-                    "label": "NEUTRAL",
-                    "summary": "Sentiment analysis unavailable (model not loaded)",
-                    "score": 50,
-                    "confidence": 0
-                }
+                return _neutral("Sentiment analysis unavailable (model not loaded)")
             
             # Fetch news articles
             news_result = self.news_agent.fetch(ticker, max_items=5, days_back=7)
+            if getattr(news_result, 'status', None) == ResultStatus.NO_DATA:
+                return _neutral("No usable recent news")
 
             # Preserve concrete adapter errors so users can diagnose configuration issues.
             news_error = (getattr(news_result, 'error', '') or '').strip() if news_result else ''
             if news_error:
                 if 'api key' in news_error.lower() or 'finnhub' in news_error.lower():
-                    return {
-                        "label": "NEUTRAL",
-                        "summary": "Sentiment unavailable (Finnhub API key not configured)",
-                        "score": 50,
-                        "confidence": 0
-                    }
-                return {
-                    "label": "NEUTRAL",
-                    "summary": f"Sentiment unavailable ({news_error})",
-                    "score": 50,
-                    "confidence": 0
-                }
+                    return _neutral("Sentiment unavailable (Finnhub API key not configured)")
+                return _neutral(f"Sentiment unavailable ({news_error})")
             
             # Check if news fetch was successful
             if not news_result or not news_result.data or not news_result.data.get('news'):
-                return {
-                    "label": "NEUTRAL",
-                    "summary": "No recent news available",
-                    "score": 50,
-                    "confidence": 0
-                }
+                return _neutral("No usable recent news")
             
             articles = news_result.data['news']
             
             # Analyze sentiment
             sentiment_result = self.sentiment_analyzer.analyze_news_articles(articles)
             
+            article_count = sentiment_result.get('article_count', 0)
+            if not article_count:
+                return _neutral("No usable recent news")
             overall_score = sentiment_result['overall_score']
             overall_sentiment = sentiment_result['overall_sentiment']
             confidence = sentiment_result['confidence']
-            article_count = sentiment_result['article_count']
             
             # Determine label based on score
             if overall_score >= 60:
@@ -921,29 +959,27 @@ class StockAnalysisAgentImproved:
             else:
                 label = "NEUTRAL"
             
-            # Build summary - use semicolons or brackets to avoid comma splitting in UI
-            sentiment_counts = []
-            if sentiment_result['positive_count'] > 0:
-                sentiment_counts.append(f"{sentiment_result['positive_count']} positive")
-            if sentiment_result['negative_count'] > 0:
-                sentiment_counts.append(f"{sentiment_result['negative_count']} negative")
-            if sentiment_result['neutral_count'] > 0:
-                sentiment_counts.append(f"{sentiment_result['neutral_count']} neutral")
-            
-            # Use brackets and semicolons to avoid being split by comma-based bullet parser
-            summary = f"{overall_sentiment.capitalize()} news ({'; '.join(sentiment_counts)}; {article_count} articles)"
+            # No commas or semicolons: the card splits reasons into bullets on them
+            noun = "article" if article_count == 1 else "articles"
+            summary = (
+                f"{overall_sentiment.capitalize()} news "
+                f"({sentiment_result['positive_count']} positive / "
+                f"{sentiment_result['negative_count']} negative / "
+                f"{sentiment_result['neutral_count']} neutral of {article_count} {noun})"
+            )
             
             return {
                 "label": label,
                 "summary": summary,
                 "score": round(overall_score, 1),
                 "confidence": round(confidence, 1),
-                "article_count": article_count
+                "article_count": article_count,
+                "has_data": True
             }
             
         except Exception as e:
-            print(f"Error in technical recommendation: {e}")
-            return {"label": "HOLD", "summary": "Error computing technical recommendation.", "score": 50, "confidence": 0}
+            print(f"Error in sentiment recommendation: {e}")
+            return _neutral("Sentiment unavailable (analysis error)")
 
     def get_recommendation(self, ticker: str) -> Dict[str, Any]:
         """
@@ -956,6 +992,14 @@ class StockAnalysisAgentImproved:
             Dict with short_term, medium_term, long_term recommendations plus scores
         """
         analysis = self.analyze_stock(ticker)
+        fund_raw = analysis.get("fundamental_analysis")
+        if not isinstance(fund_raw, dict):
+            fund_raw = {}
+        company_profile = {
+            "business_summary": fund_raw.get("business_summary"),
+            "sector": fund_raw.get("sector"),
+            "industry": fund_raw.get("industry"),
+        }
         fundamental_rec = self.get_fundamental_recommendation(analysis["fundamental_analysis"])
         technical_rec = self.get_technical_recommendation(analysis["technical_analysis"])
         
@@ -964,102 +1008,45 @@ class StockAnalysisAgentImproved:
         sentiment_score = sentiment_rec.get('score', 50)
         sentiment_confidence = sentiment_rec.get('confidence', 0)
 
-        # Short-term (1 week): 80% Technical, 20% Sentiment (momentum + news)
         t_score = technical_rec.get('score', 50)
-        short_score = (t_score * 0.8) + (sentiment_score * 0.2)
-        short_confidence = (technical_rec.get('confidence', 0) * 0.8 + sentiment_confidence * 0.2)
-        
-        if short_score >= 70:
-            short_label = "STRONG BUY"
-        elif short_score >= 55:
-            short_label = "BUY"
-        elif short_score >= 45:
-            short_label = "HOLD"
-        elif short_score >= 30:
-            short_label = "SELL"
-        else:
-            short_label = "STRONG SELL"
-        
-        short_summary_parts = []
-        short_tech = self._horizon_reason("technical", "short", technical_rec.get('summary', ''))
-        short_sent = self._horizon_reason("sentiment", "short", sentiment_rec.get('summary', ''))
-        if short_tech:
-            short_summary_parts.append(f"Technical: {short_tech}")
-        if short_sent:
-            short_summary_parts.append(f"Sentiment: {short_sent}")
-        
-        short_term = {
-            "label": short_label,
-            "summary": " | ".join(short_summary_parts) if short_summary_parts else technical_rec.get('summary', ''),
-            "score": round(short_score, 1),
-            "confidence": round(short_confidence, 1)
-        }
+        f_score = fundamental_rec.get('score', 50)
+        t_conf = technical_rec.get('confidence', 0)
+        f_conf = fundamental_rec.get('confidence', 0)
+        summaries = build_horizon_summaries(fundamental_rec, technical_rec, sentiment_rec)
+
+        def _term(horizon: str, score: float, confidence: float, fallback: str) -> Dict[str, Any]:
+            if not has_horizon_data(horizon, fundamental_rec, technical_rec):
+                return {"label": "N/A", "summary": summaries[horizon], "score": None, "confidence": 0}
+            return {
+                "label": horizon_label(score),
+                "summary": summaries[horizon] or fallback,
+                "score": round(score, 1),
+                "confidence": round(confidence, 1)
+            }
+
+        # Short-term (1 week): 80% Technical, 20% Sentiment (momentum + news)
+        short_term = _term(
+            "short",
+            (t_score * 0.8) + (sentiment_score * 0.2),
+            t_conf * 0.8 + sentiment_confidence * 0.2,
+            technical_rec.get('summary', ''),
+        )
 
         # Medium-term (3 months): 55% Fundamental, 35% Technical, 10% Sentiment
-        f_score = fundamental_rec.get('score', 50)
-        medium_score = (f_score * 0.55) + (t_score * 0.35) + (sentiment_score * 0.10)
-        medium_confidence = (fundamental_rec.get('confidence', 0) * 0.55 + technical_rec.get('confidence', 0) * 0.35 + sentiment_confidence * 0.10)
-        
-        if medium_score >= 70:
-            medium_label = "STRONG BUY"
-        elif medium_score >= 55:
-            medium_label = "BUY"
-        elif medium_score >= 45:
-            medium_label = "HOLD"
-        elif medium_score >= 30:
-            medium_label = "SELL"
-        else:
-            medium_label = "STRONG SELL"
-        
-        medium_summary_parts = []
-        medium_fund = self._horizon_reason("fundamental", "medium", fundamental_rec.get('summary', ''))
-        medium_tech = self._horizon_reason("technical", "medium", technical_rec.get('summary', ''))
-        medium_sent = self._horizon_reason("sentiment", "medium", sentiment_rec.get('summary', ''))
-        if medium_fund:
-            medium_summary_parts.append(f"Fundamentals: {medium_fund}")
-        if medium_tech:
-            medium_summary_parts.append(f"Technical: {medium_tech}")
-        if medium_sent:
-            medium_summary_parts.append(f"Sentiment: {medium_sent}")
-        
-        medium_term = {
-            "label": medium_label,
-            "summary": " | ".join(medium_summary_parts) if medium_summary_parts else "No combined rationale available.",
-            "score": round(medium_score, 1),
-            "confidence": round(medium_confidence, 1)
-        }
+        medium_term = _term(
+            "medium",
+            (f_score * 0.55) + (t_score * 0.35) + (sentiment_score * 0.10),
+            f_conf * 0.55 + t_conf * 0.35 + sentiment_confidence * 0.10,
+            "No combined rationale available.",
+        )
 
         # Long-term (6-12 months): 80% Fundamental, 20% Technical (no sentiment)
-        # Long-term is driven by fundamentals and long-term technical trends
-        long_score = (f_score * 0.8) + (t_score * 0.2)
-        long_confidence = (fundamental_rec.get('confidence', 0) * 0.8 + technical_rec.get('confidence', 0) * 0.2)
-        
-        if long_score >= 70:
-            long_label = "STRONG BUY"
-        elif long_score >= 55:
-            long_label = "BUY"
-        elif long_score >= 45:
-            long_label = "HOLD"
-        elif long_score >= 30:
-            long_label = "SELL"
-        else:
-            long_label = "STRONG SELL"
-        
-        long_summary_parts = []
-        long_fund = self._horizon_reason("fundamental", "long", fundamental_rec.get('summary', ''))
-        long_tech = self._horizon_reason("technical", "long", technical_rec.get('summary', ''))
-        if long_fund:
-            long_summary_parts.append(f"Fundamentals: {long_fund}")
-        # Include key technical trend indicators for long-term
-        if long_tech:
-            long_summary_parts.append(f"Technical: {long_tech}")
-        
-        long_term = {
-            "label": long_label,
-            "summary": " | ".join(long_summary_parts) if long_summary_parts else fundamental_rec.get('summary', ''),
-            "score": round(long_score, 1),
-            "confidence": round(long_confidence, 1)
-        }
+        long_term = _term(
+            "long",
+            (f_score * 0.8) + (t_score * 0.2),
+            f_conf * 0.8 + t_conf * 0.2,
+            fundamental_rec.get('summary', ''),
+        )
 
         return {
             "short_term": short_term,
@@ -1067,7 +1054,8 @@ class StockAnalysisAgentImproved:
             "long_term": long_term,
             "fundamental": fundamental_rec,
             "technical": technical_rec,
-            "sentiment": sentiment_rec
+            "sentiment": sentiment_rec,
+            "company_profile": company_profile,
         }
 
     # Keep the existing search methods

@@ -19,7 +19,11 @@ from adapters.market_data.interface import MarketDataAdapter
 from adapters.news.interface import NewsAdapter
 from adapters.sentiment.interface import SentimentAdapter
 from adapters.company_lookup.interface import CompanyLookupAdapter
-from src.agent_improved import StockAnalysisAgentImproved
+from src.agent_improved import (
+    NOT_ENOUGH_DATA,
+    StockAnalysisAgentImproved,
+    has_horizon_data,
+)
 
 
 class StockAnalysisUseCase:
@@ -84,6 +88,12 @@ class StockAnalysisUseCase:
         # Horizons using new engine weights (ensures consistency with proposal)
         horizons = {}
         for horizon in ("short", "medium", "long"):
+            if not has_horizon_data(horizon, fundamental, technical):
+                # Unrated: a neutral placeholder score must not surface as a HOLD
+                horizons[horizon] = RecommendationDetail(
+                    horizon=horizon, rating="n/a", score=None, reasons=[NOT_ENOUGH_DATA]
+                )
+                continue
             composite = compute_weighted_score(horizon, comp_scores)
             rating = derive_rating(composite)
             # Reasons reuse summaries from legacy parts (can be refined later)
@@ -123,15 +133,25 @@ class StockAnalysisUseCase:
             dividends = self.market_data.get_dividend_history(symbol) if hasattr(self.market_data, 'get_dividend_history') else []
             peers = self.market_data.get_peer_comparison(symbol) if hasattr(self.market_data, 'get_peer_comparison') else []
 
+        company_profile = legacy_recs.get("company_profile") or {}
+        if not isinstance(company_profile, dict):
+            company_profile = {}
+
+        quote_payload: Dict[str, Any] = {
+            "price": quote.price,
+            "currency": quote.currency,
+            "name": quote.name,
+        }
+        for profile_key in ("business_summary", "sector", "industry"):
+            if company_profile.get(profile_key):
+                quote_payload[profile_key] = company_profile[profile_key]
+
         # Presentation dict (still used by existing formatting service)
         presentation = {
             "ticker": symbol,
             "company_name": company_name,
-            "quote": {
-                "price": quote.price,
-                "currency": quote.currency,
-                "name": quote.name,
-            },
+            "quote": quote_payload,
+            "company_profile": company_profile,
             "recommendation_report": self._serialize_report(report),
             "legacy_components": {
                 "fundamental": fundamental,

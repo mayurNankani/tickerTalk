@@ -42,12 +42,12 @@ class ToolExecutor:
         label = f"🔍 Resolving ticker for '{name}'..."
         candidate = name.strip().upper()
 
-        # If input looks like a ticker symbol (1-6 uppercase alphanum chars, optional dot),
+        # If input looks like a ticker or ^-prefixed index symbol,
         # validate it directly first — avoids fuzzy-search returning the wrong stock.
         import re as _re
-        if _re.fullmatch(r'[A-Z0-9]{1,6}(\.[A-Z]{1,2})?', candidate):
+        if _re.fullmatch(r'(?:\^[A-Z0-9]{1,8}(?:\.[A-Z0-9]{1,2})?|[A-Z0-9]{1,6}(?:\.[A-Z]{1,2})?)', candidate):
             quote = self.repository.get_quote(candidate)
-            if quote.get("status") == "ok":
+            if quote.get("status") == "ok" and quote.get("data", {}).get("price") is not None:
                 data = quote.get("data", {})
                 return json.dumps({
                     "ticker": candidate,
@@ -95,6 +95,7 @@ class ToolExecutor:
             result = {
                 "ticker": ticker,
                 "company_name": analysis.company_name,
+                "company_description": getattr(analysis, "company_description", ""),
                 "price": quote_data.get("price"),
                 "currency": quote_data.get("currency", "USD"),
                 "recommendations": {
@@ -119,8 +120,15 @@ class ToolExecutor:
             import math
             import yfinance as yf
             t = yf.Ticker(ticker)
-            fi = t.fast_info
-            info = t.info or {}
+            try:
+                fi = t.fast_info
+            except Exception:
+                fi = None
+            try:
+                raw_info = t.info or {}
+                info = raw_info if isinstance(raw_info, dict) else {}
+            except Exception:
+                info = {}
 
             def _clean(v):
                 """Replace NaN/inf with None so json.dumps produces valid JSON."""
@@ -128,16 +136,91 @@ class ToolExecutor:
                     return None
                 return v
 
+            def _clean_text(v) -> str | None:
+                if not isinstance(v, str):
+                    return None
+                text = " ".join(v.split()).strip()
+                return text or None
+
+            def _truncate_summary(text: str | None, limit: int = 500) -> str | None:
+                if not text:
+                    return None
+                if len(text) <= limit:
+                    return text
+                snippet = text[:limit]
+                for sep in (". ", "! ", "? "):
+                    idx = snippet.rfind(sep)
+                    if idx >= int(limit * 0.6):
+                        return snippet[: idx + 1].strip()
+                cut = snippet.rsplit(" ", 1)[0].rstrip(" ,;:-") if " " in snippet else snippet
+                return (cut or snippet).strip() + "..."
+
+            def _fi_or_info(fi_key: str, *info_keys: str):
+                if fi is not None:
+                    try:
+                        val = _clean(getattr(fi, fi_key))
+                        if val is not None:
+                            return val
+                    except Exception:
+                        pass
+                    try:
+                        raw = fi.get(fi_key) if hasattr(fi, "get") else fi[fi_key]
+                        val = _clean(raw)
+                        if val is not None:
+                            return val
+                    except Exception:
+                        pass
+                for key in info_keys:
+                    val = _clean(info.get(key))
+                    if val is not None:
+                        return val
+                return None
+
+            company_name = info.get("shortName") or info.get("longName") or ticker
+            currency = info.get("currency") or "USD"
+            price = _fi_or_info("last_price", "regularMarketPrice", "currentPrice")
+            week_52_high = _fi_or_info("year_high", "fiftyTwoWeekHigh")
+            week_52_low = _fi_or_info("year_low", "fiftyTwoWeekLow")
+            avg_volume_3m = _fi_or_info(
+                "three_month_average_volume",
+                "averageDailyVolume3Month",
+                "averageVolume",
+            )
+            sector = _clean_text(info.get("sector"))
+            industry = _clean_text(info.get("industry"))
+            business_summary = _truncate_summary(
+                _clean_text(info.get("longBusinessSummary"))
+                or _clean_text(info.get("description"))
+            )
+
+            if price is None:
+                try:
+                    quote = self.repository.get_quote(ticker)
+                    if isinstance(quote, dict) and quote.get("status") == "ok":
+                        qdata = quote.get("data") or {}
+                        if isinstance(qdata, dict):
+                            price = _clean(qdata.get("price"))
+                            if company_name == ticker and qdata.get("name"):
+                                company_name = qdata["name"]
+                            if not info.get("currency") and qdata.get("currency"):
+                                currency = qdata["currency"]
+                except Exception:
+                    pass
+
             result = {
                 "ticker": ticker,
-                "company_name": info.get("shortName") or info.get("longName") or ticker,
-                "price": _clean(fi.last_price),
-                "currency": info.get("currency", "USD"),
-                "pe_ratio": _clean(info.get("trailingPE") or info.get("forwardPE")),
+                "company_name": company_name,
+                "price": price,
+                "currency": currency,
+                "sector": sector,
+                "industry": industry,
+                "business_summary": business_summary,
+                "trailing_pe": _clean(info.get("trailingPE")),
+                "forward_pe": _clean(info.get("forwardPE")),
                 "market_cap": _clean(info.get("marketCap")),
-                "52w_high": _clean(fi.year_high),
-                "52w_low": _clean(fi.year_low),
-                "volume": _clean(fi.three_month_average_volume),
+                "52w_high": week_52_high,
+                "52w_low": week_52_low,
+                "avg_volume_3m": avg_volume_3m,
                 "dividend_yield": _clean(info.get("dividendYield")),
                 "eps": _clean(info.get("trailingEps")),
             }

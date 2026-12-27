@@ -11,7 +11,9 @@ workers = min(2, multiprocessing.cpu_count())
 worker_class = "sync"
 
 # Binding
-bind = "0.0.0.0:5001"
+# The paper-trading API is intentionally local; use an explicit reverse proxy if
+# controlled remote access is ever needed.
+bind = "127.0.0.1:5001"
 
 # Timeouts — analysis can take 30–60 s with FinBERT on CPU
 timeout = 120

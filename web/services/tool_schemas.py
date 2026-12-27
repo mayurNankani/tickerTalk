@@ -53,8 +53,8 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
         "function": {
             "name": "get_stock_snapshot",
             "description": (
-                "Get a quick live snapshot of a stock: current price, PE ratio, market cap, "
-                "52-week range, volume. Fast - use for comparison questions or quick lookups."
+                "Get a quick live snapshot of a stock: current price, trailing and forward P/E, market cap, "
+                "52-week range, 3-month average volume. Fast - use for comparison questions or quick lookups."
             ),
             "parameters": {
                 "type": "object",

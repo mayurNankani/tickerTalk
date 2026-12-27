@@ -78,3 +78,21 @@ async function fetchMarketOverview() {
         return null;
     }
 }
+
+// ===================================================================
+// Models API
+// ===================================================================
+
+async function fetchAvailableModels() {
+    try {
+        const response = await fetch('/api/models');
+        if (!response.ok) {
+            console.warn('Available models fetch failed:', response.status);
+            return null;
+        }
+        return await response.json();
+    } catch (err) {
+        console.warn('Available models fetch error:', err);
+        return null;
+    }
+}

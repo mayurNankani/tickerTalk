@@ -46,10 +46,34 @@ General company questions are guarded to avoid unnecessary full-analysis cards.
 
 ## Run locally
 ```bash
-source .venv/bin/activate
-export FINNHUB_API_KEY=your_key_here
-python web/app.py
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+# Add FINNHUB_API_KEY to config/.env, or export it in your shell.
+./scripts/run-local.sh
 ```
+
+The app has separate pages: stock analysis and chat at `http://127.0.0.1:5001/`, and the
+paper-trading dashboard at `http://127.0.0.1:5001/paper-trading`. Use the header navigation
+to switch between them.
+
+## Local paper trading
+Paper trading is a separate **local simulation only**: no broker connection or live order
+execution is available. The local launcher above starts the web app and collector together.
+Leave the terminal open; press Ctrl+C to stop both. If either process exits unexpectedly, the
+launcher reports the error and stops the other. The dashboard shows whether automatic buys are
+enabled, the collector is running, and the feed is connected.
+
+The web app and collector remain separate processes. For web-only development, run
+`.venv/bin/python web/app.py`; in that mode the collector must be started separately with
+`.venv/bin/python -m scripts.run_paper_trader`.
+
+The collector uses forward-only Finnhub WebSocket trades; Finnhub Free entitlement and rate
+limits are not verified by this project. The account is stored locally in SQLite
+(`~/.tickertalk/paper_trading_v3.sqlite3` by default; configure `PAPER_TRADING_DB_PATH` to change
+it). Read [PAPER_TRADING.md](PAPER_TRADING.md) for strategy assumptions, risk controls,
+collector status, and the shakeout/frozen-cohort evaluation protocol before starting the
+collector. New accounts have automatic paper entries enabled by default; they can be paused
+from the dashboard. The provided app and Gunicorn configurations bind to loopback by default.
 
 ## Test and format
 ```bash
@@ -58,7 +82,7 @@ black . && isort . && ruff check .
 ```
 
 ## Environment variables
-- `FINNHUB_API_KEY` is required for news.
+- `FINNHUB_API_KEY` is required for news and the paper-trading collector.
 - `SECRET_KEY` signs Flask sessions.
 - `LLM_PROVIDER` defaults to `ollama`.
 - `OLLAMA_URL` points at the local Ollama chat endpoint.

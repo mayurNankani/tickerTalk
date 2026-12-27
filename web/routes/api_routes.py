@@ -15,6 +15,8 @@ from utils.cache import TTLCache
 market_overview_cache = TTLCache(default_ttl=120)
 # Logo bytes cached for 24 hours — logos rarely change
 _logo_cache: TTLCache = TTLCache(default_ttl=86400)
+# Stock info + ownership cached for 10 minutes — ownership updates quarterly
+_stock_info_cache: TTLCache = TTLCache(default_ttl=600)
 _market_refresh_started = False
 _market_refresh_lock = threading.Lock()
 
@@ -119,14 +121,28 @@ def start_market_overview_refresh_worker(
     return True
 
 
-def init_api_routes(stock_service: StockAnalysisService):
+def init_api_routes(stock_service: StockAnalysisService, llm_service=None):
     """
     Initialize API routes with injected dependencies
 
     Args:
         stock_service: StockAnalysisService instance
+        llm_service: Optional LLMService instance for model discovery endpoints
     """
     api_bp = Blueprint('api', __name__, url_prefix='/api')
+
+    @api_bp.route('/models', methods=['GET'])
+    def get_models():
+        """Return startup-discovered (or refreshed) available LLM models."""
+        refresh = request.args.get('refresh', '').strip().lower() in {'1', 'true', 'yes'}
+        if llm_service is not None:
+            return jsonify(llm_service.get_models_payload(refresh=refresh))
+
+        from config import Config
+        from services.llm_service import LLMService
+
+        fallback_service = LLMService(Config())
+        return jsonify(fallback_service.get_models_payload(refresh=refresh))
 
     @api_bp.route('/price-history', methods=['GET'])
     def get_price_history():
@@ -216,11 +232,17 @@ def init_api_routes(stock_service: StockAnalysisService):
     def get_stock_info():
         """Return lightweight stock info (quote + ownership + optional extras)."""
         try:
-            symbol = request.args.get('symbol', '')
+            symbol = request.args.get('symbol', '').strip().upper()
             if not symbol:
                 return jsonify({'error': 'symbol is required'}), 400
 
-            info = stock_service.get_stock_info(symbol.upper())
+            cached = _stock_info_cache.get(symbol)
+            if cached is not None:
+                return jsonify(cached)
+
+            info = stock_service.get_stock_info(symbol)
+            if isinstance(info, dict) and info.get('ownership'):
+                _stock_info_cache.set(symbol, info)
             return jsonify(info)
         except Exception as e:
             return jsonify({'error': str(e)}), 500
