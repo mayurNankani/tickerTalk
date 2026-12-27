@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../.
 
 from adapters.company_lookup.yahoo_company_lookup_adapter import YahooCompanyLookupAdapter
 from adapters.market_data.yahoo_finance_adapter import YahooFinanceAdapter
+from core.models.price import PriceHistory
 from src.agent_improved import StockAnalysisAgentImproved as StockAnalysisAgent
 from adapters.news.finnhub_adapter import FinnhubNewsAdapter
 
@@ -22,7 +23,7 @@ from adapters.news.finnhub_adapter import FinnhubNewsAdapter
 _web_dir = os.path.abspath(os.path.dirname(__file__) + '/..')
 if _web_dir not in sys.path:
     sys.path.insert(0, _web_dir)
-from utils.cache import quote_cache, news_cache, history_cache
+from utils.cache import quote_cache, news_cache, history_cache, ohlcv_cache, benchmark_cache
 
 
 class IStockRepository(ABC):
@@ -177,6 +178,42 @@ class StockRepository(IStockRepository):
         result = {"dates": dates, "prices": prices}
         history_cache.set(key, result)
         return result
+
+    def get_daily_candles(self, ticker: str, period: str = "2y") -> PriceHistory:
+        """Fetch and cache full daily OHLCV candles (15-min TTL), failing open."""
+        symbol = (ticker or "").strip().upper()
+        if not symbol:
+            return PriceHistory(symbol="", candles=[])
+        key = f"ohlcv:{symbol}:{period}"
+        cached = ohlcv_cache.get(key)
+        if cached is not None:
+            return cached
+        try:
+            history = self.market_data.get_price_history(symbol, period=period)
+            if isinstance(history, PriceHistory) and history.candles:
+                ohlcv_cache.set(key, history)
+                return history
+            return PriceHistory(symbol=symbol, candles=list(getattr(history, "candles", []) or []))
+        except Exception:
+            return PriceHistory(symbol=symbol, candles=[])
+
+    def get_benchmark_candles(self, symbol: str, period: str = "2y") -> PriceHistory:
+        """Fetch and cache benchmark daily OHLCV candles (30-min TTL), failing open."""
+        sym = (symbol or "").strip().upper()
+        if not sym:
+            return PriceHistory(symbol="", candles=[])
+        key = f"bench:{sym}:{period}"
+        cached = benchmark_cache.get(key)
+        if cached is not None:
+            return cached
+        try:
+            history = self.market_data.get_price_history(sym, period=period)
+            if isinstance(history, PriceHistory) and history.candles:
+                benchmark_cache.set(key, history)
+                return history
+            return PriceHistory(symbol=sym, candles=list(getattr(history, "candles", []) or []))
+        except Exception:
+            return PriceHistory(symbol=sym, candles=[])
     
     def get_earnings(self, ticker: str) -> Dict[str, Any]:
         """Get earnings data from yfinance in a stable response shape."""

@@ -465,6 +465,125 @@
         // ===================================================================
         const chartInstances = window.chartInstances || new Map();
         window.chartInstances = chartInstances;
+        const chartOverlayState = window.chartOverlayState || new Map();
+        window.chartOverlayState = chartOverlayState;
+
+        function sanitizeChartLevels(rawLevels) {
+            if (!rawLevels || typeof rawLevels !== 'object' || Array.isArray(rawLevels)) {
+                return null;
+            }
+            const allowedKeys = ['support', 'resistance', 'invalidation', 'sma50', 'sma200'];
+            const cleaned = {};
+            let count = 0;
+            allowedKeys.forEach(key => {
+                const raw = rawLevels[key];
+                if (raw === null || raw === undefined || typeof raw === 'boolean') return;
+                const num = Number(raw);
+                if (Number.isFinite(num) && num > 0) {
+                    cleaned[key] = num;
+                    count += 1;
+                }
+            });
+            return count > 0 ? cleaned : null;
+        }
+
+        function ensureLevelsToggleButton(chartDiv, levels) {
+            if (!chartDiv || !chartDiv.id || !levels) return null;
+            const chartId = chartDiv.id;
+            const section = chartDiv.closest ? chartDiv.closest('.chart-section') : null;
+            const headerBar = section && typeof section.querySelector === 'function'
+                ? section.querySelector('.chart-header-bar')
+                : null;
+            if (!headerBar || typeof headerBar.querySelector !== 'function') return null;
+
+            let btn = headerBar.querySelector(`.levels-toggle-btn[data-chart-id="${chartId}"]`);
+            if (!btn && typeof document.createElement === 'function') {
+                btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'levels-toggle-btn';
+                btn.setAttribute('data-action', 'toggle-levels');
+                btn.setAttribute('data-chart-id', chartId);
+                btn.setAttribute('aria-pressed', 'false');
+                btn.title = 'Toggle technical reference levels (support, resistance, invalidation, moving averages)';
+                btn.textContent = 'Levels';
+                const hideBtn = headerBar.querySelector('.toggle-chart-btn');
+                if (hideBtn && hideBtn.parentNode === headerBar) {
+                    headerBar.insertBefore(btn, hideBtn);
+                } else {
+                    headerBar.appendChild(btn);
+                }
+            }
+            if (btn) {
+                const stateEntry = chartOverlayState.get(chartId);
+                const isOn = Boolean(stateEntry && stateEntry.showLevels);
+                btn.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+                if (btn.classList) btn.classList.toggle('active', isOn);
+            }
+            return btn;
+        }
+
+        function buildLevelOverlayDatasets(dates, levels, isDark) {
+            if (!levels || !Array.isArray(dates) || dates.length === 0) return [];
+            const specs = [
+                {
+                    key: 'resistance',
+                    label: 'Resistance',
+                    color: isDark ? '#f87171' : '#dc2626',
+                    dash: [6, 4],
+                    width: 1.5
+                },
+                {
+                    key: 'support',
+                    label: 'Support',
+                    color: isDark ? '#34d399' : '#059669',
+                    dash: [6, 4],
+                    width: 1.5
+                },
+                {
+                    key: 'invalidation',
+                    label: 'Invalidation',
+                    color: isDark ? '#fb923c' : '#d97706',
+                    dash: [3, 3],
+                    width: 1.4
+                },
+                {
+                    key: 'sma50',
+                    label: 'SMA 50',
+                    color: isDark ? '#38bdf8' : '#0284c7',
+                    dash: [5, 3],
+                    width: 1.4
+                },
+                {
+                    key: 'sma200',
+                    label: 'SMA 200',
+                    color: isDark ? '#a78bfa' : '#7c3aed',
+                    dash: [8, 4],
+                    width: 1.4
+                }
+            ];
+
+            const datasets = [];
+            specs.forEach(spec => {
+                const val = levels[spec.key];
+                if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) return;
+                datasets.push({
+                    label: `${spec.label} ($${val.toFixed(2)})`,
+                    data: dates.map(() => val),
+                    borderColor: spec.color,
+                    backgroundColor: 'transparent',
+                    borderWidth: spec.width,
+                    borderDash: spec.dash,
+                    fill: false,
+                    tension: 0,
+                    pointRadius: 0,
+                    pointHoverRadius: 0,
+                    pointHitRadius: 0,
+                    isLevelOverlay: true,
+                    levelName: spec.label
+                });
+            });
+            return datasets;
+        }
 
         const PERIOD_LABELS = {
             '1d': '1D',
@@ -541,7 +660,8 @@
                 return {
                     period: parsed.period || chartDiv.getAttribute('data-default-period') || '1mo',
                     dates: safeDates,
-                    prices: safePrices
+                    prices: safePrices,
+                    levels: sanitizeChartLevels(parsed.levels)
                 };
             } catch (e) {
                 return null;
@@ -555,6 +675,18 @@
 
             const initial = readInitialChartData(chartDiv);
             if (initial) {
+                const prev = chartOverlayState.get(chartId) || {};
+                const levels = initial.levels || prev.levels || null;
+                chartOverlayState.set(chartId, {
+                    dates: initial.dates,
+                    prices: initial.prices,
+                    period: initial.period || '1mo',
+                    levels,
+                    showLevels: Boolean(prev.showLevels)
+                });
+                if (levels) {
+                    ensureLevelsToggleButton(chartDiv, levels);
+                }
                 renderChart(chartId, initial.dates, initial.prices, initial.period || '1mo', 0);
                 return;
             }
@@ -649,6 +781,16 @@
                     if (toggleBtn && card.contains(toggleBtn)) {
                         if (typeof toggleBtn.hasAttribute === 'function' && toggleBtn.hasAttribute('onclick')) return;
                         window.toggleChart(toggleBtn);
+                        return;
+                    }
+
+                    // 3b. Chart technical levels overlay toggle
+                    const levelsBtn = target.closest('[data-action="toggle-levels"]');
+                    if (levelsBtn && card.contains(levelsBtn)) {
+                        const chartId = levelsBtn.getAttribute('data-chart-id');
+                        if (chartId) {
+                            window.toggleChartLevels(chartId, levelsBtn);
+                        }
                         return;
                     }
 
@@ -748,6 +890,18 @@
                 if (!chartInstances.has(chartId)) {
                     const initial = readInitialChartData(chartDiv);
                     if (initial) {
+                        const prev = chartOverlayState.get(chartId) || {};
+                        const levels = initial.levels || prev.levels || null;
+                        chartOverlayState.set(chartId, {
+                            dates: initial.dates,
+                            prices: initial.prices,
+                            period: initial.period || '1mo',
+                            levels,
+                            showLevels: Boolean(prev.showLevels)
+                        });
+                        if (levels) {
+                            ensureLevelsToggleButton(chartDiv, levels);
+                        }
                         renderChart(chartId, initial.dates, initial.prices, initial.period || '1mo', 0);
                     } else {
                         const scope = (chartDiv.closest && (chartDiv.closest('.chart-section') || chartDiv.closest('.stock-card'))) || chartDiv;
@@ -765,6 +919,39 @@
                 if (splitWrap && splitWrap.classList) splitWrap.classList.add('chart-collapsed');
                 btn.setAttribute('aria-expanded', 'false');
                 if (btnText) btnText.textContent = 'Show Chart ▾';
+            }
+        };
+
+        window.toggleChartLevels = function(chartId, triggeringBtn = null) {
+            if (!chartId) return;
+            const chartDiv = document.getElementById(chartId);
+            let entry = chartOverlayState.get(chartId);
+            if (!entry && chartDiv) {
+                const initial = readInitialChartData(chartDiv);
+                if (initial) {
+                    entry = {
+                        dates: initial.dates,
+                        prices: initial.prices,
+                        period: initial.period || '1mo',
+                        levels: initial.levels,
+                        showLevels: false
+                    };
+                    chartOverlayState.set(chartId, entry);
+                }
+            }
+            if (!entry || !entry.levels) return;
+
+            entry.showLevels = !entry.showLevels;
+            const btn = triggeringBtn
+                || (chartDiv && chartDiv.closest && chartDiv.closest('.chart-section')
+                    && chartDiv.closest('.chart-section').querySelector(`.levels-toggle-btn[data-chart-id="${chartId}"]`));
+            if (btn) {
+                btn.setAttribute('aria-pressed', entry.showLevels ? 'true' : 'false');
+                if (btn.classList) btn.classList.toggle('active', entry.showLevels);
+            }
+
+            if (Array.isArray(entry.dates) && Array.isArray(entry.prices) && entry.dates.length > 0) {
+                renderChart(chartId, entry.dates, entry.prices, entry.period || '1mo', 0);
             }
         };
 
@@ -789,11 +976,27 @@
                     // sanitize arrays to avoid undefined labels/values
                     const safeDates = data.dates.map(d => (d == null ? '' : String(d)));
                     const safePrices = data.prices.map(p => (p == null ? null : Number(p)));
+                    const containerEl = document.getElementById(chartId);
+                    const prev = chartOverlayState.get(chartId) || {};
+                    let levels = prev.levels || null;
+                    if (!levels && containerEl) {
+                        const initial = readInitialChartData(containerEl);
+                        if (initial && initial.levels) levels = initial.levels;
+                    }
+                    chartOverlayState.set(chartId, {
+                        dates: safeDates,
+                        prices: safePrices,
+                        period,
+                        levels,
+                        showLevels: Boolean(prev.showLevels)
+                    });
+                    if (levels && containerEl) {
+                        ensureLevelsToggleButton(containerEl, levels);
+                    }
                     renderChart(chartId, safeDates, safePrices, period, 0);
                     updateChartDelta(chartId, safePrices, period);
 
                     // update active button styles (header bar or legacy container)
-                    const containerEl = document.getElementById(chartId);
                     const scopeEl = (triggeringBtn && triggeringBtn.closest && (triggeringBtn.closest('.chart-section') || triggeringBtn.closest('.stock-card')))
                         || (containerEl && containerEl.closest && (containerEl.closest('.chart-section') || containerEl.closest('.stock-card')))
                         || containerEl;
@@ -867,27 +1070,64 @@
                 const validPrices = prices.filter(p => typeof p === 'number' && Number.isFinite(p));
                 const color = (validPrices.length >= 2 && validPrices[validPrices.length - 1] < validPrices[0]) ? '#ef4444' : '#10b981';
 
+                const prevState = chartOverlayState.get(chartId) || {};
+                let levels = prevState.levels || null;
+                if (!levels && container) {
+                    const initial = readInitialChartData(container);
+                    if (initial && initial.levels) levels = initial.levels;
+                }
+                const showLevels = Boolean(prevState.showLevels && levels);
+                chartOverlayState.set(chartId, {
+                    dates,
+                    prices,
+                    period,
+                    levels,
+                    showLevels
+                });
+
+                const overlayDatasets = showLevels
+                    ? buildLevelOverlayDatasets(dates, levels, isDark)
+                    : [];
+                const hasOverlays = overlayDatasets.length > 0;
+
+                const datasets = [{
+                    label: hasOverlays ? 'Price' : '',
+                    data: prices,
+                    borderColor: color,
+                    backgroundColor: color + '18',
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.4,
+                    pointRadius: period === '1d' ? 2 : 0,
+                    pointHoverRadius: 5
+                }].concat(overlayDatasets);
+
                 const newChart = new Chart(ctx, {
                     type: 'line',
                     data: {
                         labels: dates,
-                        datasets: [{
-                            label: '',
-                            data: prices,
-                            borderColor: color,
-                            backgroundColor: color + '18',
-                            borderWidth: 2,
-                            fill: true,
-                            tension: 0.4,
-                            pointRadius: period === '1d' ? 2 : 0,
-                            pointHoverRadius: 5
-                        }]
+                        datasets
                     },
                     options: {
                         responsive: false,
                         maintainAspectRatio: false,
                         plugins: {
-                            legend: { display: false },
+                            legend: {
+                                display: hasOverlays,
+                                position: 'top',
+                                align: 'end',
+                                labels: {
+                                    boxWidth: 16,
+                                    boxHeight: 2,
+                                    padding: 8,
+                                    color: tickColor,
+                                    font: { size: 11 },
+                                    filter: (item, chartData) => {
+                                        const ds = chartData && chartData.datasets && chartData.datasets[item.datasetIndex];
+                                        return Boolean(ds && ds.isLevelOverlay);
+                                    }
+                                }
+                            },
                             tooltip: {
                                 mode: 'index',
                                 intersect: false,
@@ -924,7 +1164,13 @@
                                     label: (context) => {
                                         try {
                                             const y = context.parsed && context.parsed.y;
-                                            return (y == null) ? '' : '$' + Number(y).toFixed(2);
+                                            if (y == null) return '';
+                                            const formatted = '$' + Number(y).toFixed(2);
+                                            const ds = context.dataset || {};
+                                            if (ds.isLevelOverlay && ds.levelName) {
+                                                return `${ds.levelName}: ${formatted}`;
+                                            }
+                                            return hasOverlays ? `Price: ${formatted}` : formatted;
                                         } catch (e) { return ''; }
                                     }
                                 }

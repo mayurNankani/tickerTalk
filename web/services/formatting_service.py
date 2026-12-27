@@ -49,6 +49,10 @@ TECHNICAL_TOOLTIPS = {
 
 
 RULES_DISCLAIMER = "Rule-based signals, not backtested and not personalized investment advice."
+TECHNICAL_LEVELS_DISCLAIMER = (
+    "Technical levels are historical price references for educational analysis, "
+    "not personalized trade advice."
+)
 
 # Corporate and geographic abbreviations whose trailing period should not end a sentence
 _NON_BREAKING_ABBREVS = {
@@ -579,6 +583,461 @@ class FormattingService:
             f"</div>"
         )
 
+    @staticmethod
+    def _as_finite_float(value: Any) -> Optional[float]:
+        """Convert value to a finite float, rejecting booleans and non-finite numbers."""
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            num = float(value)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
+
+    @classmethod
+    def _fmt_price_value(cls, value: Any) -> str:
+        """Format a numeric price as $X,XXX.XX or em-dash when unavailable."""
+        num = cls._as_finite_float(value)
+        if num is None:
+            return "\u2014"
+        return f"${num:,.2f}"
+
+    @classmethod
+    def _fmt_signed_pct(cls, value: Any, decimals: int = 1) -> str:
+        """Format a percentage-point float with explicit +/- sign."""
+        num = cls._as_finite_float(value)
+        if num is None:
+            return "\u2014"
+        sign = "+" if num > 0 else ""
+        return f"{sign}{num:.{decimals}f}%"
+
+    @classmethod
+    def _fmt_atr_distance(cls, value: Any) -> str:
+        """Format signed or absolute ATR distance cleanly (e.g. '1.4 ATR')."""
+        num = cls._as_finite_float(value)
+        if num is None:
+            return ""
+        return f"{abs(num):.1f} ATR"
+
+    @staticmethod
+    def _extract_technical_report(analysis: Any) -> Optional[Dict[str, Any]]:
+        """Extract the structured technical_report dict when has_data is truthy."""
+        report = getattr(analysis, 'technical_report', None)
+        if not isinstance(report, dict):
+            recs = getattr(analysis, 'recommendations', None)
+            if isinstance(recs, dict):
+                cand = recs.get('technical_report')
+                if isinstance(cand, dict):
+                    report = cand
+        if not isinstance(report, dict) or not report.get('has_data'):
+            return None
+        return report
+
+    @classmethod
+    def _extract_chart_levels(cls, technical_report: Any) -> Dict[str, float]:
+        """Build numeric chart overlay levels dict (only positive finite floats)."""
+        if not isinstance(technical_report, dict) or not technical_report.get('has_data'):
+            return {}
+        levels = technical_report.get('levels')
+        if not isinstance(levels, dict):
+            return {}
+
+        out: Dict[str, float] = {}
+
+        def _put(key: str, raw_val: Any) -> None:
+            num = cls._as_finite_float(raw_val)
+            if num is not None and num > 0:
+                out[key] = round(num, 4)
+
+        supports = levels.get('supports')
+        if isinstance(supports, list) and supports and isinstance(supports[0], dict):
+            _put('support', supports[0].get('price'))
+
+        resistances = levels.get('resistances')
+        if isinstance(resistances, list) and resistances and isinstance(resistances[0], dict):
+            _put('resistance', resistances[0].get('price'))
+
+        inv = levels.get('invalidation_level')
+        if isinstance(inv, dict):
+            _put('invalidation', inv.get('price'))
+
+        mas = levels.get('moving_averages')
+        if isinstance(mas, dict):
+            sma50 = mas.get('SMA50')
+            if isinstance(sma50, dict):
+                _put('sma50', sma50.get('value'))
+            sma200 = mas.get('SMA200')
+            if isinstance(sma200, dict):
+                _put('sma200', sma200.get('value'))
+
+        return out
+
+    @classmethod
+    def _format_rs_pill(cls, rs_obj: Any, fallback_benchmark: str = "") -> str:
+        """Render a single compact relative-strength pill (e.g. 'vs SPY +4.2% (3M)')."""
+        if not isinstance(rs_obj, dict):
+            return ""
+        benchmark = cls._clean_text(rs_obj.get('benchmark')) or cls._clean_text(fallback_benchmark)
+        if not benchmark:
+            return ""
+
+        val = None
+        window = ""
+        for field_name, label in (('rs_3m', '3M'), ('rs_1m', '1M'), ('rs_6m', '6M')):
+            cand = cls._as_finite_float(rs_obj.get(field_name))
+            if cand is not None:
+                val = cand
+                window = label
+                break
+        if val is None:
+            return ""
+
+        if val > 0.05:
+            tone = "rs-pos"
+        elif val < -0.05:
+            tone = "rs-neg"
+        else:
+            tone = "rs-flat"
+
+        escaped_bench = html.escape(benchmark, quote=True)
+        signed = cls._fmt_signed_pct(val, decimals=1)
+        tooltip = html.escape(f"Excess return vs {benchmark} over {window}", quote=True)
+        return (
+            f'<span class="tech-rs-pill {tone}" title="{tooltip}">'
+            f'vs {escaped_bench} {signed} ({window})'
+            f'</span>'
+        )
+
+    def _format_technical_setup(
+        self,
+        technical_report: Optional[Dict[str, Any]],
+        card_uid: Optional[str] = None,
+    ) -> str:
+        """Render the scannable Technical Setup strip with regime, RS, takeaway, 4 levels, and risk flags."""
+        if not isinstance(technical_report, dict) or not technical_report.get('has_data'):
+            return ''
+
+        regime = technical_report.get('regime') if isinstance(technical_report.get('regime'), dict) else {}
+        levels = technical_report.get('levels') if isinstance(technical_report.get('levels'), dict) else {}
+        indicators = technical_report.get('indicators') if isinstance(technical_report.get('indicators'), dict) else {}
+
+        trend_regime = self._clean_text(regime.get('trend_regime')).lower()
+        regime_class_map = {
+            'uptrend': 'regime-uptrend',
+            'downtrend': 'regime-downtrend',
+            'range': 'regime-range',
+            'transition': 'regime-transition',
+        }
+        regime_cls = regime_class_map.get(trend_regime, 'regime-transition')
+        setup_label = self._clean_text(technical_report.get('setup_label')) or (
+            trend_regime.capitalize() if trend_regime else 'Technical Setup'
+        )
+        escaped_setup = html.escape(setup_label, quote=True)
+
+        # Relative strength pills (vs SPY and optional sector ETF)
+        rs_pills: List[str] = []
+        spy_pill = self._format_rs_pill(indicators.get('rs_spy'), 'SPY')
+        if spy_pill:
+            rs_pills.append(spy_pill)
+        sector_etf = self._clean_text(indicators.get('sector_etf'))
+        sector_pill = self._format_rs_pill(indicators.get('rs_sector'), sector_etf)
+        if sector_pill:
+            rs_pills.append(sector_pill)
+        rs_html = f'<div class="tech-rs-pills">{"".join(rs_pills)}</div>' if rs_pills else ''
+
+        # Plain-English takeaway
+        takeaway = self._clean_text(technical_report.get('takeaway'))
+        takeaway_html = (
+            f'<p class="tech-takeaway">{html.escape(takeaway, quote=True)}</p>'
+            if takeaway
+            else ''
+        )
+
+        # Helper to format support / resistance / invalidation tile subtext
+        def _level_subtext(level_dict: Optional[Dict[str, Any]], empty_text: str) -> Tuple[str, str, str]:
+            if not isinstance(level_dict, dict):
+                return ("\u2014", empty_text, "")
+            price_str = self._fmt_price_value(level_dict.get('price'))
+            dist_pct = self._as_finite_float(level_dict.get('distance_pct'))
+            dist_atr = self._as_finite_float(level_dict.get('distance_atr'))
+            parts: List[str] = []
+            if dist_pct is not None:
+                parts.append(self._fmt_signed_pct(dist_pct, decimals=1))
+            if dist_atr is not None:
+                parts.append(self._fmt_atr_distance(dist_atr))
+            sub = " \u00b7 ".join(parts) if parts else empty_text
+            raw_title = self._clean_text(level_dict.get('label'))
+            return (price_str, sub, raw_title)
+
+        supports = levels.get('supports') if isinstance(levels.get('supports'), list) else []
+        resistances = levels.get('resistances') if isinstance(levels.get('resistances'), list) else []
+        nearest_sup = supports[0] if supports and isinstance(supports[0], dict) else None
+        nearest_res = resistances[0] if resistances and isinstance(resistances[0], dict) else None
+        inv_level = levels.get('invalidation_level') if isinstance(levels.get('invalidation_level'), dict) else None
+
+        sup_val, sup_sub, sup_title = _level_subtext(nearest_sup, "No nearby floor")
+        res_val, res_sub, res_title = _level_subtext(nearest_res, "No nearby cap")
+        inv_val, inv_sub, inv_title = _level_subtext(inv_level, "Not defined")
+        # Ensure invalidation tooltip never uses trade-order wording
+        if not inv_title:
+            inv_title = "Technical structure invalidation reference"
+
+        # Expected range (ATR) tile
+        exp_1d = levels.get('expected_move_1d') if isinstance(levels.get('expected_move_1d'), dict) else None
+        exp_1w = levels.get('expected_move_1w') if isinstance(levels.get('expected_move_1w'), dict) else None
+        m1d = self._as_finite_float(exp_1d.get('move_pct')) if exp_1d else None
+        m1w = self._as_finite_float(exp_1w.get('move_pct')) if exp_1w else None
+
+        if m1d is not None and m1w is not None:
+            exp_val = f"1D \u00b1{m1d:.1f}%"
+            exp_sub = f"1W \u00b1{m1w:.1f}%"
+        elif m1d is not None:
+            exp_val = f"1D \u00b1{m1d:.1f}%"
+            exp_sub = "ATR daily range"
+        elif m1w is not None:
+            exp_val = f"1W \u00b1{m1w:.1f}%"
+            exp_sub = "ATR weekly range"
+        else:
+            exp_val = "\u2014"
+            exp_sub = "ATR unavailable"
+
+        exp_title_parts: List[str] = []
+        if exp_1d:
+            lo1d = self._as_finite_float(exp_1d.get('lower'))
+            hi1d = self._as_finite_float(exp_1d.get('upper'))
+            if lo1d is not None and hi1d is not None:
+                exp_title_parts.append(f"1D range: ${lo1d:,.2f}\u2013${hi1d:,.2f}")
+        if exp_1w:
+            lo1w = self._as_finite_float(exp_1w.get('lower'))
+            hi1w = self._as_finite_float(exp_1w.get('upper'))
+            if lo1w is not None and hi1w is not None:
+                exp_title_parts.append(f"1W range: ${lo1w:,.2f}\u2013${hi1w:,.2f}")
+        exp_title = " \u00b7 ".join(exp_title_parts) or "Statistical ATR expected price range"
+
+        def _tile(tile_cls: str, label: str, value: str, sub: str, title_text: str) -> str:
+            title_attr = f' title="{html.escape(title_text, quote=True)}"' if title_text else ''
+            return (
+                f'<div class="tech-level-tile {tile_cls}"{title_attr}>'
+                f'<span class="tech-level-label">{html.escape(label, quote=True)}</span>'
+                f'<span class="tech-level-value">{html.escape(value, quote=True)}</span>'
+                f'<span class="tech-level-sub">{html.escape(sub, quote=True)}</span>'
+                f'</div>'
+            )
+
+        levels_grid_html = (
+            '<div class="tech-levels-grid">'
+            f'{_tile("tile-support", "Nearest Support", sup_val, sup_sub, sup_title)}'
+            f'{_tile("tile-resistance", "Nearest Resistance", res_val, res_sub, res_title)}'
+            f'{_tile("tile-invalidation", "Structure Invalidation", inv_val, inv_sub, inv_title)}'
+            f'{_tile("tile-expected", "Expected Range (ATR)", exp_val, exp_sub, exp_title)}'
+            '</div>'
+        )
+
+        # Risk / timing badges (max 4, only when risk_flags exist)
+        raw_flags = regime.get('risk_flags') if isinstance(regime.get('risk_flags'), list) else []
+        flag_badges: List[str] = []
+        for flag in raw_flags:
+            if len(flag_badges) >= 4:
+                break
+            if not isinstance(flag, dict):
+                continue
+            flabel = self._clean_text(flag.get('label'))
+            if not flabel:
+                continue
+            fdetail = self._clean_text(flag.get('detail')) or flabel
+            sev = self._clean_text(flag.get('severity')).lower()
+            sev_cls = {
+                'warning': 'severity-warning',
+                'caution': 'severity-caution',
+                'info': 'severity-info',
+            }.get(sev, 'severity-info')
+            flag_badges.append(
+                f'<span class="tech-risk-badge {sev_cls}" '
+                f'title="{html.escape(fdetail, quote=True)}">'
+                f'{html.escape(flabel, quote=True)}'
+                f'</span>'
+            )
+        risk_html = (
+            f'<div class="tech-risk-row" aria-label="Technical risk and timing flags">'
+            f'{"".join(flag_badges)}'
+            f'</div>'
+            if flag_badges
+            else ''
+        )
+
+        return (
+            '<section class="tech-setup-strip" aria-label="Technical setup summary">'
+            '<div class="tech-setup-header">'
+            '<div class="tech-setup-header-left">'
+            '<span class="tech-setup-kicker">Technical Setup</span>'
+            f'<span class="tech-regime-badge {regime_cls}">{escaped_setup}</span>'
+            '</div>'
+            f'{rs_html}'
+            '</div>'
+            f'{takeaway_html}'
+            f'{levels_grid_html}'
+            f'{risk_html}'
+            '</section>'
+        )
+
+    def _format_technical_detail_panel(self, technical_report: Dict[str, Any]) -> str:
+        """Render the collapsible Technical detail tab content."""
+        levels = technical_report.get('levels') if isinstance(technical_report.get('levels'), dict) else {}
+        horizons = technical_report.get('horizons') if isinstance(technical_report.get('horizons'), dict) else {}
+        bullish = technical_report.get('bullish_drivers') if isinstance(technical_report.get('bullish_drivers'), list) else []
+        bearish = technical_report.get('bearish_drivers') if isinstance(technical_report.get('bearish_drivers'), list) else []
+        data_notes = technical_report.get('data_notes') if isinstance(technical_report.get('data_notes'), list) else []
+
+        sections: List[str] = []
+
+        # 1. Support & Resistance levels table (up to 3 each)
+        supports = [s for s in (levels.get('supports') or [])[:3] if isinstance(s, dict)]
+        resistances = [r for r in (levels.get('resistances') or [])[:3] if isinstance(r, dict)]
+        sr_rows: List[str] = []
+        for r in resistances:
+            sr_rows.append(
+                "<tr>"
+                '<td><span class="tech-kind-pill kind-resistance">Resistance</span></td>'
+                f"<td>{html.escape(self._clean_text(r.get('label')) or 'Resistance', quote=True)}</td>"
+                f"<td class='num'>{self._fmt_price_value(r.get('price'))}</td>"
+                f"<td class='num'>{self._fmt_signed_pct(r.get('distance_pct'), 1)}</td>"
+                f"<td class='num'>{html.escape(self._fmt_atr_distance(r.get('distance_atr')) or '\u2014', quote=True)}</td>"
+                "</tr>"
+            )
+        for s in supports:
+            sr_rows.append(
+                "<tr>"
+                '<td><span class="tech-kind-pill kind-support">Support</span></td>'
+                f"<td>{html.escape(self._clean_text(s.get('label')) or 'Support', quote=True)}</td>"
+                f"<td class='num'>{self._fmt_price_value(s.get('price'))}</td>"
+                f"<td class='num'>{self._fmt_signed_pct(s.get('distance_pct'), 1)}</td>"
+                f"<td class='num'>{html.escape(self._fmt_atr_distance(s.get('distance_atr')) or '\u2014', quote=True)}</td>"
+                "</tr>"
+            )
+        if sr_rows:
+            sections.append(
+                "<div class='tech-detail-section'>"
+                "<div class='tech-detail-heading'>Support &amp; Resistance Levels</div>"
+                "<div class='detail-table-wrap'>"
+                "<table class='tech-detail-table tech-levels-table'>"
+                "<thead><tr><th>Type</th><th>Reference</th><th class='num'>Price</th><th class='num'>Distance</th><th class='num'>ATR</th></tr></thead>"
+                f"<tbody>{''.join(sr_rows)}</tbody>"
+                "</table>"
+                "</div>"
+                "</div>"
+            )
+
+        # 2. Moving Averages table (SMA20, EMA20, SMA50, SMA200)
+        mas = levels.get('moving_averages') if isinstance(levels.get('moving_averages'), dict) else {}
+        ma_rows: List[str] = []
+        for ma_key in ('SMA20', 'EMA20', 'SMA50', 'SMA200'):
+            ma = mas.get(ma_key)
+            if not isinstance(ma, dict):
+                continue
+            val = self._as_finite_float(ma.get('value'))
+            dist = self._as_finite_float(ma.get('distance_pct'))
+            slope = self._as_finite_float(ma.get('slope_pct'))
+            above = ma.get('above')
+            if above is True:
+                pos_html = '<span class="tech-pos-pill pos-above">Above</span>'
+            elif above is False:
+                pos_html = '<span class="tech-pos-pill pos-below">Below</span>'
+            else:
+                pos_html = '<span class="tech-pos-pill pos-na">N/A</span>'
+            ma_rows.append(
+                "<tr>"
+                f"<td><strong>{html.escape(ma_key, quote=True)}</strong></td>"
+                f"<td class='num'>{self._fmt_price_value(val)}</td>"
+                f"<td class='num'>{self._fmt_signed_pct(dist, 1) if dist is not None else '\u2014'}</td>"
+                f"<td class='num'>{self._fmt_signed_pct(slope, 2) if slope is not None else '\u2014'}</td>"
+                f"<td>{pos_html}</td>"
+                "</tr>"
+            )
+        if ma_rows:
+            sections.append(
+                "<div class='tech-detail-section'>"
+                "<div class='tech-detail-heading'>Moving Averages</div>"
+                "<div class='detail-table-wrap'>"
+                "<table class='tech-detail-table tech-ma-table'>"
+                "<thead><tr><th>Average</th><th class='num'>Value</th><th class='num'>vs Price</th><th class='num'>Slope</th><th>Position</th></tr></thead>"
+                f"<tbody>{''.join(ma_rows)}</tbody>"
+                "</table>"
+                "</div>"
+                "</div>"
+            )
+
+        # 3. Horizon Technical Breakdown (1W Short, 3M Medium, 6-12M Long)
+        horizon_cards: List[str] = []
+        for h_key, h_title in (('short', '1W Short'), ('medium', '3M Medium'), ('long', '6\u201312M Long')):
+            h_obj = horizons.get(h_key)
+            if not isinstance(h_obj, dict):
+                continue
+            h_score = self._as_finite_float(h_obj.get('score'))
+            h_label = self._clean_text(h_obj.get('label')) or 'N/A'
+            h_summary = self._clean_text(h_obj.get('summary'))
+            score_text = f"{round(h_score)}/100" if h_score is not None else "N/A"
+            horizon_cards.append(
+                "<div class='tech-horizon-card'>"
+                "<div class='tech-horizon-card-top'>"
+                f"<span class='tech-horizon-name'>{html.escape(h_title, quote=True)}</span>"
+                f"<span class='tech-horizon-score'>{html.escape(score_text, quote=True)}</span>"
+                "</div>"
+                f"<div class='tech-horizon-badge-wrap'>{self.heatmap(h_label)}</div>"
+                f"<p class='tech-horizon-summary'>{html.escape(h_summary or 'No summary available.', quote=True)}</p>"
+                "</div>"
+            )
+        if horizon_cards:
+            sections.append(
+                "<div class='tech-detail-section'>"
+                "<div class='tech-detail-heading'>Horizon Technical Breakdown</div>"
+                f"<div class='tech-horizons-grid'>{''.join(horizon_cards)}</div>"
+                "</div>"
+            )
+
+        # 4. Bullish vs. Bearish Drivers lists
+        clean_bull = [self._clean_text(d) for d in bullish if self._clean_text(d)][:5]
+        clean_bear = [self._clean_text(d) for d in bearish if self._clean_text(d)][:5]
+        if clean_bull or clean_bear:
+            bull_items = (
+                ''.join(f"<li>{html.escape(d, quote=True)}</li>" for d in clean_bull)
+                if clean_bull
+                else "<li class='tech-driver-empty'>No notable bullish technical drivers.</li>"
+            )
+            bear_items = (
+                ''.join(f"<li>{html.escape(d, quote=True)}</li>" for d in clean_bear)
+                if clean_bear
+                else "<li class='tech-driver-empty'>No notable bearish technical drivers.</li>"
+            )
+            sections.append(
+                "<div class='tech-detail-section'>"
+                "<div class='tech-detail-heading'>Key Technical Drivers</div>"
+                "<div class='tech-drivers-grid'>"
+                "<div class='tech-drivers-col bullish'>"
+                "<div class='tech-drivers-title'>Bullish Drivers</div>"
+                f"<ul class='tech-drivers-list'>{bull_items}</ul>"
+                "</div>"
+                "<div class='tech-drivers-col bearish'>"
+                "<div class='tech-drivers-title'>Bearish Drivers</div>"
+                f"<ul class='tech-drivers-list'>{bear_items}</ul>"
+                "</div>"
+                "</div>"
+                "</div>"
+            )
+
+        clean_notes = [self._clean_text(n) for n in data_notes if self._clean_text(n)]
+        notes_html = (
+            f"<p class='tech-data-notes'>{html.escape(' · '.join(clean_notes), quote=True)}</p>"
+            if clean_notes
+            else ""
+        )
+
+        sections.append(
+            f"{notes_html}"
+            f"<p class='tech-edu-note'>{html.escape(TECHNICAL_LEVELS_DISCLAIMER, quote=True)}</p>"
+        )
+
+        return f"<div class='tech-detail-panel'>{''.join(sections)}</div>"
+
     def _format_detail_tabs(
         self,
         *,
@@ -587,11 +1046,17 @@ class FormattingService:
         dividends: Any = None,
         peers: Any = None,
         news_result: Any = None,
+        technical_report: Any = None,
         card_uid: Optional[str] = None,
     ) -> str:
         """Build a single horizontal detail tab bar with hidden tab panels."""
         uid = card_uid or uuid.uuid4().hex[:8]
         tabs: List[Tuple[str, str, str]] = []
+
+        # 0. Technical (only when technical_report has data)
+        if isinstance(technical_report, dict) and technical_report.get('has_data'):
+            tech_panel = self._format_technical_detail_panel(technical_report)
+            tabs.append(("technical", "Technical", tech_panel))
 
         # 1. Ownership (always included with graceful fallback)
         own_dict = ownership if isinstance(ownership, dict) else {}
@@ -763,6 +1228,11 @@ class FormattingService:
         insiders = getattr(analysis, 'insiders', []) or []
         dividends = getattr(analysis, 'dividends', []) or []
         peers = getattr(analysis, 'peers', []) or []
+        technical_report = self._safe_call(
+            self._extract_technical_report,
+            analysis,
+            fallback=None,
+        )
 
         display_name = self._safe_call(
             self._get_display_name,
@@ -775,13 +1245,20 @@ class FormattingService:
         if ticker != 'N/A':
             logo_html = self._safe_call(self._format_logo, ticker, fallback='')
 
-        price_html = self._safe_call(self._format_price_line, quote, fallback='')
+        header_price_html = self._safe_call(
+            self._format_header_price,
+            quote,
+            technical_report=technical_report,
+            price_history=price_history,
+            fallback='',
+        )
         description_html = self._safe_call(self._format_company_description, analysis, fallback='')
         price_chart_html = self._safe_call(
             self._format_price_chart,
             ticker,
             price_history,
             card_uid,
+            technical_report=technical_report,
             fallback='',
         )
         recommendations_html, horizon_panels_html = self._safe_call(
@@ -790,6 +1267,12 @@ class FormattingService:
             card_uid,
             fallback=('', ''),
         )
+        technical_setup_html = self._safe_call(
+            self._format_technical_setup,
+            technical_report,
+            card_uid,
+            fallback='',
+        )
         detail_tabs_html = self._safe_call(
             self._format_detail_tabs,
             ownership=ownership,
@@ -797,30 +1280,24 @@ class FormattingService:
             dividends=dividends,
             peers=peers,
             news_result=news_result,
+            technical_report=technical_report,
             card_uid=card_uid,
             fallback='',
         )
 
-        # Layout: header -> description -> 2-col split (taller chart left | horizons right)
-        # -> full-width horizon rationale panel -> horizontal detail tabs
-        primary_label = (
-            (recommendations.get('medium_term') or {}).get('label')
-            or (recommendations.get('short_term') or {}).get('label')
-            or (recommendations.get('long_term') or {}).get('label')
-            or 'N/A'
-        )
-
+        # Layout: header (company left | current price + daily change right) -> description
+        # -> 2-col split (taller chart left | horizons right)
+        # -> full-width horizon rationale panel -> scannable technical setup strip -> horizontal detail tabs
         split_class = 'analysis-main-split' if price_chart_html else 'analysis-main-split no-chart'
 
         return (
             f"<div class='analysis-block stock-card' data-ticker='{ticker}'>"
             f"<div class='stock-card-header'>"
             f"{logo_html}"
-            f"<div>"
+            f"<div class='stock-header-identity'>"
             f"<div class='stock-name'>{display_name}<span class='stock-ticker-badge'>{ticker}</span></div>"
-            f"<div class='stock-price-line'>{price_html}</div>"
             f"</div>"
-            f"<div style='margin-left:auto;display:flex;align-items:center;gap:8px;'>{self.heatmap(primary_label)}</div>"
+            f"{header_price_html}"
             f"</div>"
 
             f"{description_html}"
@@ -829,6 +1306,7 @@ class FormattingService:
             f"<div class='rec-section-wrap'>{recommendations_html}</div>"
             f"</div>"
             f"{horizon_panels_html}"
+            f"{technical_setup_html}"
             f"{detail_tabs_html}"
             f"</div>"
         )
@@ -849,21 +1327,184 @@ class FormattingService:
             f'onerror="this.style.display=\'none\'"/>'
         )
     
+    @staticmethod
+    def _extract_quote_dict(quote: Any) -> Dict[str, Any]:
+        """Support both flat quote payloads and nested {'status': 'ok', 'data': {...}} dicts."""
+        if not isinstance(quote, dict):
+            return {}
+        nested = quote.get('data')
+        if isinstance(nested, dict):
+            merged = dict(quote)
+            merged.update(nested)
+            return merged
+        return quote
+
     def _get_display_name(self, company_name: str, quote: Dict[str, Any]) -> str:
         """Get best display name from quote data"""
         try:
-            qdata = quote.get('data', {}) if isinstance(quote, dict) else {}
+            qdata = self._extract_quote_dict(quote)
             longname = qdata.get('name') or qdata.get('shortName') or qdata.get('longName')
-            if longname and longname.strip():
+            if longname and isinstance(longname, str) and longname.strip():
                 return longname
         except Exception:
             pass
         return company_name
-    
+
+    def _resolve_header_price_context(
+        self,
+        quote: Any,
+        *,
+        technical_report: Optional[Dict[str, Any]] = None,
+        price_history: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[Optional[float], str, Optional[float], Optional[float], Optional[float]]:
+        """Resolve (price, currency, previous_close, change_abs, change_pct) from quote/report/history."""
+        qdata = self._extract_quote_dict(quote)
+        currency = self._clean_text(qdata.get('currency')) or 'USD'
+
+        price = self._as_finite_float(qdata.get('price'))
+        prev_close = self._as_finite_float(
+            qdata.get('previous_close')
+            if qdata.get('previous_close') is not None
+            else qdata.get('previousClose')
+        )
+        change_abs = self._as_finite_float(qdata.get('change'))
+        change_pct = self._as_finite_float(
+            qdata.get('change_pct')
+            if qdata.get('change_pct') is not None
+            else qdata.get('changePct')
+        )
+
+        # Fallback 1: structured technical_report indicators (close + 1D % change)
+        indicators = (
+            technical_report.get('indicators')
+            if isinstance(technical_report, dict) and isinstance(technical_report.get('indicators'), dict)
+            else {}
+        )
+        if price is None:
+            price = self._as_finite_float(indicators.get('close'))
+        if prev_close is None and change_abs is None and change_pct is None:
+            ind_pct = self._as_finite_float(indicators.get('price_change_1d_pct'))
+            if ind_pct is not None:
+                change_pct = ind_pct
+                if price is not None and (1.0 + ind_pct / 100.0) > 0:
+                    prev_close = price / (1.0 + ind_pct / 100.0)
+                    change_abs = price - prev_close
+
+        # Fallback 2: daily price_history tail
+        if (price is None or (prev_close is None and change_abs is None and change_pct is None)) and isinstance(price_history, dict):
+            raw_prices = price_history.get('prices') or []
+            valid_prices = [
+                v for v in (self._as_finite_float(p) for p in raw_prices)
+                if v is not None and v > 0
+            ]
+            if valid_prices:
+                if price is None:
+                    price = valid_prices[-1]
+                if prev_close is None and change_abs is None and change_pct is None and len(valid_prices) >= 2:
+                    prev_close = valid_prices[-2]
+
+        # Derive missing delta fields consistently
+        if price is not None and prev_close is not None and prev_close > 0:
+            if change_abs is None:
+                change_abs = price - prev_close
+            if change_pct is None:
+                change_pct = (change_abs / prev_close) * 100.0
+        elif price is not None and change_abs is not None and change_pct is None:
+            inferred_prev = price - change_abs
+            if inferred_prev > 0:
+                prev_close = inferred_prev
+                change_pct = (change_abs / inferred_prev) * 100.0
+        elif price is not None and change_pct is not None and change_abs is None:
+            denom = 1.0 + change_pct / 100.0
+            if denom > 0:
+                prev_close = price / denom
+                change_abs = price - prev_close
+
+        return (price, currency, prev_close, change_abs, change_pct)
+
+    def _format_header_price(
+        self,
+        quote: Any,
+        *,
+        technical_report: Optional[Dict[str, Any]] = None,
+        price_history: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Render top-right current price colored green/red relative to yesterday's close."""
+        price, currency, prev_close, change_abs, change_pct = self._resolve_header_price_context(
+            quote,
+            technical_report=technical_report,
+            price_history=price_history,
+        )
+        if price is None:
+            return ''
+
+        # Determine direction vs. yesterday's close
+        delta_signal = change_abs if change_abs is not None else change_pct
+        if delta_signal is not None and delta_signal > 1e-6:
+            direction_cls = 'price-up'
+            arrow = '\u25b2'
+            dollar_sign = '+'
+            pct_sign = '+'
+        elif delta_signal is not None and delta_signal < -1e-6:
+            direction_cls = 'price-down'
+            arrow = '\u25bc'
+            dollar_sign = '-'
+            pct_sign = ''
+        else:
+            direction_cls = 'price-flat'
+            arrow = ''
+            dollar_sign = ''
+            pct_sign = ''
+
+        fetched_at = datetime.now().strftime('%b %d, %H:%M')
+        tooltip_parts: List[str] = []
+        if prev_close is not None and prev_close > 0:
+            tooltip_parts.append(f"Prev close: ${prev_close:,.2f}")
+        tooltip_parts.append(f"Fetched {fetched_at}")
+        tooltip = html.escape(" \u00b7 ".join(tooltip_parts), quote=True)
+
+        change_html = ''
+        if change_abs is not None and change_pct is not None:
+            arrow_prefix = f"{arrow} " if arrow else ""
+            change_text = (
+                f"{arrow_prefix}{dollar_sign}${abs(change_abs):,.2f} "
+                f"({pct_sign}{change_pct:.2f}%)"
+            )
+            change_html = (
+                f"<div class='stock-header-price-change'>"
+                f"{html.escape(change_text, quote=True)}"
+                f"</div>"
+            )
+        elif change_pct is not None:
+            arrow_prefix = f"{arrow} " if arrow else ""
+            change_text = f"{arrow_prefix}{pct_sign}{change_pct:.2f}%"
+            change_html = (
+                f"<div class='stock-header-price-change'>"
+                f"{html.escape(change_text, quote=True)}"
+                f"</div>"
+            )
+
+        currency_html = (
+            f"<span class='stock-header-price-currency'>{html.escape(currency, quote=True)}</span>"
+            if currency
+            else ''
+        )
+
+        return (
+            f"<div class='stock-header-price {direction_cls}' title='{tooltip}' "
+            f"aria-label='Current price ${price:,.2f} {html.escape(currency, quote=True)}'>"
+            f"<div class='stock-header-price-main'>"
+            f"<span class='stock-header-price-value'>${price:,.2f}</span>"
+            f"{currency_html}"
+            f"</div>"
+            f"{change_html}"
+            f"</div>"
+        )
+
     def _format_price_line(self, quote: Dict[str, Any]) -> str:
-        """Format current price line with data freshness timestamp"""
+        """Format current price line with data freshness timestamp (legacy helper)."""
         try:
-            qdata = quote.get('data', {}) if isinstance(quote, dict) else {}
+            qdata = self._extract_quote_dict(quote)
             price = qdata.get('price')
             currency = qdata.get('currency', '')
 
@@ -893,6 +1534,7 @@ class FormattingService:
         ticker: str,
         price_history: Dict[str, Any],
         card_uid: Optional[str] = None,
+        technical_report: Optional[Dict[str, Any]] = None,
     ) -> str:
         """Format expanded price chart section with embedded 1M JSON payload."""
         if not isinstance(price_history, dict):
@@ -929,12 +1571,27 @@ class FormattingService:
         dollar_sign = '+' if overall_change >= 0 else '-'
         perf_class = 'positive' if overall_change >= 0 else 'negative'
 
-        initial_json = json.dumps({
+        initial_payload: Dict[str, Any] = {
             "period": "1mo",
             "dates": [str(d) for d, _ in valid_points],
             "prices": [p for _, p in valid_points],
-        })
+        }
+        chart_levels = self._extract_chart_levels(technical_report)
+        if chart_levels:
+            initial_payload["levels"] = chart_levels
+
+        initial_json = json.dumps(initial_payload)
         escaped_initial_json = html.escape(initial_json, quote=True)
+
+        levels_btn_html = (
+            f'<button type="button" class="levels-toggle-btn" data-action="toggle-levels" '
+            f'data-chart-id="{chart_id}" aria-pressed="false" '
+            f'title="Toggle technical reference levels (support, resistance, invalidation, moving averages)">'
+            'Levels'
+            '</button>'
+            if chart_levels
+            else ''
+        )
 
         return (
             '<div class="chart-section">'
@@ -953,6 +1610,7 @@ class FormattingService:
             f'<button type="button" class="period-btn" data-period="6mo" data-ticker="{escaped_ticker}" data-chart-id="{chart_id}">6M</button>'
             f'<button type="button" class="period-btn" data-period="1y" data-ticker="{escaped_ticker}" data-chart-id="{chart_id}">1Y</button>'
             '</div>'
+            f'{levels_btn_html}'
             f'<button type="button" class="toggle-chart-btn" data-action="toggle-chart" data-chart-id="{chart_id}" data-ticker="{escaped_ticker}" aria-expanded="true" aria-controls="{chart_id}">'
             f'<span id="btn_{chart_id}">Hide ▴</span>'
             '</button>'
@@ -1327,9 +1985,20 @@ class FormattingService:
                 f"</div>"
             )
 
-        price_text = "N/A"
-        if isinstance(price, (int, float)):
-            price_text = f"${price:,.2f} {currency}"
+        fallback_quote = {
+            "price": price,
+            "currency": currency,
+            "previous_close": result_data.get("previous_close"),
+            "change": result_data.get("change"),
+            "change_pct": result_data.get("change_pct"),
+        }
+        header_price_html = self._safe_call(
+            self._format_header_price,
+            fallback_quote,
+            technical_report=result_data.get("technical_report"),
+            price_history=result_data.get("price_history"),
+            fallback="",
+        )
 
         description_html = ""
         raw_desc = result_data.get("company_description", "")
@@ -1355,10 +2024,10 @@ class FormattingService:
         return (
             f"<div class='analysis-block stock-card' data-ticker='{ticker}'>"
             f"<div class='stock-card-header'>"
-            f"<div>"
+            f"<div class='stock-header-identity'>"
             f"<div class='stock-name'>{company}<span class='stock-ticker-badge'>{ticker}</span></div>"
-            f"<div class='stock-price-line'>{price_text}</div>"
             f"</div>"
+            f"{header_price_html}"
             f"</div>"
             f"{description_html}"
             f"{ownership_html}"
@@ -1402,6 +2071,7 @@ class FormattingService:
             analysis.insiders = result_data.get("insiders", []) or []
             analysis.dividends = result_data.get("dividends", []) or []
             analysis.peers = result_data.get("peers", []) or []
+            analysis.technical_report = result_data.get("technical_report")
 
             rendered = self.format_analysis_html(analysis)
             if rendered and "badge-" in rendered and "rec-section-title" in rendered:

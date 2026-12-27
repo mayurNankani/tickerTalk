@@ -12,12 +12,15 @@ import sqlite3
 import threading
 import time
 import uuid
+from collections.abc import Sequence
 
 from adapters.paper_trading import finnhub_feed
 from adapters.paper_trading.finnhub_feed import DEFAULT_GRACE_SECONDS, FinnhubTradeFeed
 from adapters.paper_trading.sqlite_repository import LeaseRenewalResult, PaperTradingRepository
 from application.paper_trading.engine import PaperTradingEngine
 from core.paper_trading.calendar import session_for, to_market_time
+from core.paper_trading.ranking import Ranker
+from core.paper_trading.shadow_rankers import default_shadow_rankers
 
 logger = logging.getLogger("paper_trading")
 
@@ -38,9 +41,17 @@ class PaperTradingWorker:
         *,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         queue_size: int = QUEUE_SIZE,
+        shadow_rankers: Sequence[Ranker] | None = None,
     ):
         self.repository = repository
-        self.engine = PaperTradingEngine(repository, grace_seconds=grace_seconds)
+        resolved_shadow_rankers = (
+            default_shadow_rankers() if shadow_rankers is None else tuple(shadow_rankers)
+        )
+        self.engine = PaperTradingEngine(
+            repository,
+            grace_seconds=grace_seconds,
+            shadow_rankers=resolved_shadow_rankers,
+        )
         self.api_key = api_key
         self.owner = str(uuid.uuid4())
         self._stop = threading.Event()

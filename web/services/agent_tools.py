@@ -27,6 +27,7 @@ class ToolExecutor:
             "resolve_ticker": self._resolve_ticker,
             "run_full_analysis": self._run_full_analysis,
             "get_stock_snapshot": self._get_stock_snapshot,
+            "get_technical_setup": self._get_technical_setup,
             "get_news": self._get_news,
             "get_price_history": self._get_price_history,
             "get_earnings": self._get_earnings,
@@ -92,12 +93,16 @@ class ToolExecutor:
                     print(f"[Agent] FormattingService error: {fmt_err}")
                     traceback.print_exc()
 
+            technical_brief = recs.get("technical_brief")
+            if technical_brief is None and isinstance(technical, dict):
+                technical_brief = technical.get("technical_brief")
+
             result = {
                 "ticker": ticker,
                 "company_name": analysis.company_name,
                 "company_description": getattr(analysis, "company_description", ""),
-                "price": quote_data.get("price"),
-                "currency": quote_data.get("currency", "USD"),
+                "price": quote_data.get("price") if isinstance(quote_data, dict) else None,
+                "currency": (quote_data.get("currency") if isinstance(quote_data, dict) else None) or "USD",
                 "recommendations": {
                     "short_term": {"label": short.get("label"), "summary": short.get("summary"), "score": short.get("score")},
                     "medium_term": {"label": medium.get("label"), "summary": medium.get("summary"), "score": medium.get("score")},
@@ -109,6 +114,8 @@ class ToolExecutor:
                 "recent_news_headlines": news_lines,
                 "analysis_html": rendered_html,
             }
+            if isinstance(technical_brief, dict):
+                result["technical_brief"] = technical_brief
             return json.dumps(result), label
         except Exception as e:
             return json.dumps({"error": str(e)}), label
@@ -253,6 +260,22 @@ class ToolExecutor:
             return json.dumps(result), label
         except Exception as e:
             return json.dumps({"error": str(e)}), label
+
+    def _get_technical_setup(self, args: Dict) -> Tuple[str, str]:
+        ticker = args.get("ticker", "").upper().strip()
+        label = f"📐 Analyzing technical setup for {ticker}..."
+        try:
+            setup = self.stock_service.get_technical_setup(ticker)
+            if not isinstance(setup, dict):
+                return json.dumps({"ticker": ticker, "error": "Technical setup unavailable"}), label
+            if setup.get("error") and not setup.get("technical_brief"):
+                return json.dumps({"ticker": ticker, "error": setup["error"]}), label
+            brief = setup.get("technical_brief")
+            if isinstance(brief, dict):
+                return json.dumps(brief), label
+            return json.dumps({"ticker": ticker, "error": "Technical setup unavailable"}), label
+        except Exception as e:
+            return json.dumps({"ticker": ticker, "error": str(e)}), label
 
     def _get_news(self, args: Dict) -> Tuple[str, str]:
         ticker = args.get("ticker", "").upper()

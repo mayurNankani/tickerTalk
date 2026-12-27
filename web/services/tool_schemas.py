@@ -130,6 +130,28 @@ TOOL_SCHEMAS: List[Dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "get_technical_setup",
+            "description": (
+                "Get a fast, structured daily technical analysis setup for a stock: trend/volatility/extension regime, "
+                "short/medium/long technical scores, nearest support and resistance levels, moving averages (SMA20/50/200, EMA20), "
+                "ATR expected 1d/1w move, technical structure invalidation level, relative strength vs SPY/sector, and active risk flags. "
+                "Fast - use for technical, chart-level, support/resistance, momentum, or moving-average questions without running full fundamentals/sentiment."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ticker": {
+                        "type": "string",
+                        "description": "Stock ticker symbol, e.g. 'NVDA' or 'AAPL'",
+                    }
+                },
+                "required": ["ticker"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "web_search",
             "description": (
                 "Search the web for real-time information about a stock or company. "
