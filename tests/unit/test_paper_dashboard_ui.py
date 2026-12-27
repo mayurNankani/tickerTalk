@@ -261,8 +261,8 @@ def test_all_75_preserved_paper_ids_present_with_zero_duplicates():
 
 def test_paper_dashboard_cache_busters_in_index_html():
     index_html = INDEX_HTML_PATH.read_text(encoding="utf-8")
-    assert "/static/style.css?v=24" in index_html
-    assert "/static/main.js?v=21" in index_html
+    assert "/static/style.css?v=25" in index_html
+    assert "/static/main.js?v=22" in index_html
 
 
 def test_paper_dashboard_exact_section_order_and_contents():

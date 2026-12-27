@@ -483,7 +483,7 @@ def test_frontend_autoscroll_and_components_cache_bust_wiring():
     scroll_fn_body = components_js[scroll_fn_start:scroll_fn_end]
     assert "Math.max(document.documentElement.scrollHeight, document.body.scrollHeight)" in scroll_fn_body
 
-    assert "/static/components.js?v=15" in index_html
+    assert "/static/components.js?v=17" in index_html
 
 
 @pytest.mark.parametrize(

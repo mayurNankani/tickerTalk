@@ -5,23 +5,27 @@ Business logic for stock analysis operations
 
 import math
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from datetime import timedelta
 from typing import Dict, Any, Optional, List
 from repositories.stock_repository import IStockRepository
 from application.use_cases.run_stock_analysis import StockAnalysisUseCase
+from core.analysis.market_pulse import assemble_market_pulse_report
 from core.analysis.technical import analyze_technical, resolve_sector_etf, to_brief_dict
+from core.models.market_pulse import MarketPulseReport
 from core.models.price import PriceHistory as DomainPriceHistory
 from src.agent_improved import build_horizon_summaries
 from adapters.market_data.yahoo_finance_adapter import YahooFinanceAdapter
 from adapters.market_data.yahoo_finance_screener_adapter import YahooFinanceScreenerAdapter
+from adapters.market_data.yahoo_market_pulse_adapter import YahooMarketPulseAdapter
 from adapters.news.finnhub_adapter import FinnhubNewsAdapter
 from adapters.sentiment.finbert_adapter import FinbertSentimentAdapter
 from adapters.company_lookup.yahoo_company_lookup_adapter import YahooCompanyLookupAdapter
 from models import StockAnalysis, CompanyMatch
 from services.formatting_service import FormattingService
 from core.models.market import MarketOverview
-from utils.cache import ohlcv_cache
+from utils.cache import market_pulse_cache, ohlcv_cache
 
 
 # Recommendation engine rating -> horizon badge label
@@ -53,6 +57,7 @@ class StockAnalysisService:
         company_lookup = getattr(repository, 'company_lookup', YahooCompanyLookupAdapter())
         sentiment = FinbertSentimentAdapter()
         self.screener = YahooFinanceScreenerAdapter()  # Market screener adapter
+        self.market_pulse_adapter = YahooMarketPulseAdapter()
         self.use_case = StockAnalysisUseCase(
             market_data=market,
             news_adapter=news,
@@ -251,7 +256,7 @@ class StockAnalysisService:
             quote = self.repository.get_quote(ticker)
             recommendations = self.repository.get_recommendations(ticker)
             news = self.repository.get_news(ticker)
-            price_history = self.repository.get_price_history(ticker, period='1mo')
+            price_history = self._get_default_chart_price_history(ticker)
             company_description = self._extract_company_description(
                 quote=quote,
                 recommendations=recommendations,
@@ -369,9 +374,7 @@ class StockAnalysisService:
             'company_profile': profile,
         }
         news = self.repository.get_news(ticker)
-        price_history = self._slice_cached_1mo_price_history(ticker) or self.repository.get_price_history(
-            ticker, period='1mo'
-        )
+        price_history = self._get_default_chart_price_history(ticker)
         # Fetch additional data for enhanced card sections
         ownership = unified.get('ownership') or self.repository.get_ownership_breakdown(ticker)
         insiders = unified.get('insiders') or self.repository.get_insider_transactions(ticker)
@@ -398,9 +401,28 @@ class StockAnalysisService:
             technical_report=technical_report,
         )
 
+    def _get_default_chart_price_history(self, ticker: str) -> Dict[str, Any]:
+        """Fetch default 1D chart history (with volumes), falling back to 1M if 1D is unavailable."""
+        try:
+            intraday = self.repository.get_price_history(ticker, period='1d')
+        except Exception:
+            intraday = None
+        if isinstance(intraday, dict) and intraday.get('dates') and intraday.get('prices'):
+            return {**intraday, 'period': '1d'}
+
+        fallback = self._slice_cached_1mo_price_history(ticker)
+        if not (isinstance(fallback, dict) and fallback.get('dates') and fallback.get('prices')):
+            try:
+                fallback = self.repository.get_price_history(ticker, period='1mo')
+            except Exception:
+                fallback = {}
+        if isinstance(fallback, dict) and fallback.get('dates') and fallback.get('prices'):
+            return {**fallback, 'period': '1mo'}
+        return {'dates': [], 'prices': [], 'volumes': [], 'period': '1d'}
+
     @staticmethod
-    def _slice_cached_1mo_price_history(ticker: str) -> Optional[Dict[str, List]]:
-        """Slice ~1mo daily chart points from cached 2y OHLCV candles if present."""
+    def _slice_cached_1mo_price_history(ticker: str) -> Optional[Dict[str, Any]]:
+        """Slice ~1mo daily chart points (with volumes) from cached 2y OHLCV candles if present."""
         symbol = (ticker or '').strip().upper()
         if not symbol:
             return None
@@ -415,17 +437,28 @@ class StockAnalysisService:
                 continue
             if not math.isfinite(close):
                 continue
-            valid_bars.append((candle.timestamp, round(close, 2)))
+            raw_vol = getattr(candle, 'volume', None)
+            vol_val = None
+            if raw_vol is not None:
+                try:
+                    numeric_vol = float(raw_vol)
+                    if math.isfinite(numeric_vol) and numeric_vol >= 0:
+                        vol_val = int(round(numeric_vol))
+                except (TypeError, ValueError):
+                    vol_val = None
+            valid_bars.append((candle.timestamp, round(close, 2), vol_val))
         if len(valid_bars) < 2:
             return None
         valid_bars.sort(key=lambda item: item[0].date())
         cutoff = valid_bars[-1][0].date() - timedelta(days=31)
-        window = [(ts, price) for ts, price in valid_bars if ts.date() >= cutoff]
+        window = [(ts, price, vol) for ts, price, vol in valid_bars if ts.date() >= cutoff]
         if len(window) < 2:
             window = valid_bars[-22:]
         return {
-            'dates': [ts.strftime('%Y-%m-%d') for ts, _ in window],
-            'prices': [price for _, price in window],
+            'period': '1mo',
+            'dates': [ts.strftime('%Y-%m-%d') for ts, _, _ in window],
+            'prices': [price for _, price, _ in window],
+            'volumes': [vol for _, _, vol in window],
         }
 
     def get_technical_setup(
@@ -561,23 +594,7 @@ class StockAnalysisService:
             except Exception as fallback_e:
                 print(f"[WARN] Fallback market fetch failed: {fallback_e}")
 
-            # If live fallback also yields no data, use static data as a last resort
-            if not fallback_indices and not fallback_active:
-                print("[WARN] Live fallback failed. Using static placeholder data for homepage.")
-                fallback_indices = [
-                    {'symbol': '^GSPC', 'name': 'S&P 500', 'price': 5473.23, 'change': -8.55, 'change_percent': -0.0016},
-                    {'symbol': '^DJI', 'name': 'Dow Jones', 'price': 39411.21, 'change': 260.88, 'change_percent': 0.0067},
-                    {'symbol': '^IXIC', 'name': 'NASDAQ', 'price': 17717.65, 'change': -192.54, 'change_percent': -0.0109},
-                ]
-                fallback_active = [
-                    {'symbol': 'NVDA', 'name': 'NVIDIA Corp.', 'price': 126.09, 'change': -7.75, 'change_percent': -0.0579},
-                    {'symbol': 'TSLA', 'name': 'Tesla, Inc.', 'price': 182.58, 'change': -0.46, 'change_percent': -0.0025},
-                    {'symbol': 'AAPL', 'name': 'Apple Inc.', 'price': 208.14, 'change': 0.65, 'change_percent': 0.0031},
-                    {'symbol': 'MSFT', 'name': 'Microsoft Corp.', 'price': 447.67, 'change': -2.12, 'change_percent': -0.0047},
-                    {'symbol': 'AMZN', 'name': 'Amazon.com', 'price': 185.57, 'change': -3.51, 'change_percent': -0.0186},
-                ]
-
-            # Return empty overview on failure to prevent crash
+            # Fail open with empty lists — never fabricate static placeholder quotes
             return MarketOverview(
                 movers=[],
                 gainers=[],
@@ -585,3 +602,122 @@ class StockAnalysisService:
                 most_active=fallback_active,
                 indices=fallback_indices,
             )
+
+    @staticmethod
+    def _serialize_movers_overview(overview: Optional[MarketOverview]) -> Dict[str, List[Dict[str, Any]]]:
+        """Convert MarketOverview top movers into lightweight JSON-friendly dicts."""
+        if overview is None:
+            return {}
+
+        def _pack(items: Any) -> List[Dict[str, Any]]:
+            out: List[Dict[str, Any]] = []
+            for item in (items or [])[:3]:
+                if isinstance(item, dict):
+                    sym = (item.get("symbol") or "").strip().upper()
+                    price = item.get("price")
+                    chg = item.get("change_percent")
+                    vol = item.get("volume")
+                    name = item.get("name") or sym
+                else:
+                    sym = (getattr(item, "symbol", "") or "").strip().upper()
+                    price = getattr(item, "price", None)
+                    chg = getattr(item, "change_percent", None)
+                    vol = getattr(item, "volume", None)
+                    name = getattr(item, "name", None) or sym
+                if not sym:
+                    continue
+                out.append({
+                    "symbol": sym,
+                    "name": name,
+                    "price": round(float(price), 2) if isinstance(price, (int, float)) and math.isfinite(price) else None,
+                    "change_pct": round(float(chg), 2) if isinstance(chg, (int, float)) and math.isfinite(chg) else None,
+                    "volume": round(float(vol), 0) if isinstance(vol, (int, float)) and math.isfinite(vol) else None,
+                })
+            return out
+
+        return {
+            "gainers": _pack(getattr(overview, "gainers", [])),
+            "losers": _pack(getattr(overview, "losers", [])),
+            "most_active": _pack(getattr(overview, "most_active", [])),
+        }
+
+    def get_market_pulse(self, force_refresh: bool = False) -> MarketPulseReport:
+        """Fetch and synthesize a cached US broad-market pulse report.
+
+        Warm cache hits return in < 5ms. Cold fetches execute market data,
+        movers, and general headlines in parallel with strict timeouts (< 4s)
+        and fail open per section. Unavailable results are never cached.
+        """
+        cache_key = "market_pulse:us"
+        if not force_refresh:
+            cached = market_pulse_cache.get(cache_key)
+            if isinstance(cached, MarketPulseReport) and cached.available:
+                return cached
+
+        raw_pulse: Dict[str, Any] = {"candles_by_symbol": {}, "live_quotes": {}}
+        movers_dict: Dict[str, List[Dict[str, Any]]] = {}
+        headlines_list: List[Dict[str, str]] = []
+
+        def _fetch_pulse() -> Dict[str, Any]:
+            adapter = getattr(self, "market_pulse_adapter", None)
+            if adapter is None:
+                return {"candles_by_symbol": {}, "live_quotes": {}}
+            return adapter.fetch_market_pulse_data()
+
+        def _fetch_movers() -> Dict[str, List[Dict[str, Any]]]:
+            screener = getattr(self, "screener", None)
+            if screener is None or not hasattr(screener, "get_market_overview"):
+                return {}
+            overview = screener.get_market_overview()
+            return self._serialize_movers_overview(overview)
+
+        def _fetch_headlines() -> List[Dict[str, str]]:
+            if hasattr(self.repository, "get_market_news"):
+                return self.repository.get_market_news(limit=3) or []
+            return []
+
+        pool = ThreadPoolExecutor(max_workers=3)
+        deadline = time.monotonic() + 3.8
+        try:
+            fut_pulse = pool.submit(_fetch_pulse)
+            fut_movers = pool.submit(_fetch_movers)
+            fut_news = pool.submit(_fetch_headlines)
+
+            try:
+                rem = max(0.05, min(3.5, deadline - time.monotonic()))
+                res = fut_pulse.result(timeout=rem)
+                if isinstance(res, dict):
+                    raw_pulse = res
+            except (FuturesTimeoutError, Exception) as exc:
+                print(f"[WARN] Market pulse core fetch failed/timed out: {exc}")
+
+            try:
+                rem = max(0.05, min(2.0, deadline - time.monotonic()))
+                res_movers = fut_movers.result(timeout=rem)
+                if isinstance(res_movers, dict):
+                    movers_dict = res_movers
+            except (FuturesTimeoutError, Exception) as exc:
+                print(f"[WARN] Market pulse movers fetch failed/timed out: {exc}")
+
+            try:
+                rem = max(0.05, min(2.0, deadline - time.monotonic()))
+                res_news = fut_news.result(timeout=rem)
+                if isinstance(res_news, list):
+                    headlines_list = res_news
+            except (FuturesTimeoutError, Exception) as exc:
+                print(f"[WARN] Market pulse headlines fetch failed/timed out: {exc}")
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        report = assemble_market_pulse_report(
+            candles_by_symbol=raw_pulse.get("candles_by_symbol") or {},
+            live_quotes=raw_pulse.get("live_quotes") or {},
+            movers=movers_dict,
+            headlines=headlines_list,
+        )
+
+        if report.available:
+            ttl = 90 if (report.session and report.session.is_open) else 120
+            market_pulse_cache.set(cache_key, report, ttl=ttl)
+
+        return report

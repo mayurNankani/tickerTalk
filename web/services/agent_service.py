@@ -22,7 +22,7 @@ import html
 import json
 import logging
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from services.llm_service import LLMService
 from services.agent_prompts import build_chat_prompt, is_transient_error_reply, load_system_prompt
@@ -102,6 +102,22 @@ _COMPARISON_SIGNAL_RE = re.compile(
     r'should i buy|which is better|which one|or)\b',
     re.IGNORECASE,
 )
+_NON_COMPARISON_IDIOM_RE = re.compile(
+    r'\b('
+    r'long\s+or\s+short|short\s+or\s+long|'
+    r'up\s+or\s+down|down\s+or\s+up|'
+    r'heavy\s+or\s+light|light\s+or\s+heavy|'
+    r'bullish\s+or\s+bearish|bearish\s+or\s+bullish|'
+    r'broad\s+or\s+just\s+tech|broad\s+or\s+narrow|narrow\s+or\s+broad|'
+    r'green\s+or\s+red|red\s+or\s+green|'
+    r'leading\s+or\s+lagging|lagging\s+or\s+leading|'
+    r'open\s+or\s+closed|closed\s+or\s+open|'
+    r'risk[-\s]?on\s+or\s+risk[-\s]?off|risk[-\s]?off\s+or\s+risk[-\s]?on|'
+    r'defensive\s+or\s+cyclical|cyclical\s+or\s+defensive|'
+    r'buy\s+or\s+sell|buyers\s+or\s+sellers|rising\s+or\s+falling'
+    r')\b',
+    re.IGNORECASE,
+)
 
 # Words that are never ticker symbols
 _SKIP_WORDS = {
@@ -124,11 +140,87 @@ _SKIP_WORDS = {
     'high', 'low', 'open', 'close', 'volume', 'news', 'update', 'trend', 'analysis',
     'index', 'month', 'months', 'week', 'weeks', 'year', 'years', 'today', 'chart',
     'inc', 'corp', 'llc', 'ltd', 'plc', 'right', 'worth',
+    # Broad market / pulse words that must never be injected as ticker hints
+    'doing', 'trading', 'looking', 'short', 'rally', 'selloff', 'sectors', 'sector',
+    'breadth', 'futures', 'bullish', 'bearish', 'green', 'red', 'moving', 'leading',
+    'lagging', 'heavy', 'light', 'buyers', 'sellers', 'conviction', 'stocks',
+    'markets', 'indices', 'vix', 'yield', 'yields', 'rates', 'session', 'todays',
+    'premarket', 'afterhours', 'weekend', 'holiday', 'broad', 'narrow', 'tech',
+    'defensive', 'cyclical',
 }
 _TICKER_NOISE = {
     'P', 'E', 'PE', 'EPS', 'RSI', 'MACD', 'ADX', 'MFI', 'SMA', 'EMA', 'BB',
     'ATR', 'OBV', 'ROI', 'ROE', 'ROA', 'PCT', 'USD', 'N/A', 'PEG', 'IPO',
 }
+_MARKET_NON_TICKER_ABBREVS = {
+    'US', 'USA', 'SP', 'ET', 'EST', 'EDT', 'AM', 'PM', 'GDP', 'CPI', 'FOMC',
+    'FED', 'NYSE', 'NASDAQ', 'DOW', 'ETF', 'ETFS', 'RVOL', 'YTD', 'QTD', 'MTD',
+    'TNX', 'VIX',
+}
+_MARKET_DOING_SKIP_TARGETS = {
+    'it', 'this', 'that', 'the market', 'market', 'the stock market', 'stock market',
+    'us market', 'the us market', 'u.s. market', 'the u.s. market',
+    'markets', 'the markets', 'stocks', 'us stocks', 'wall street',
+    'equities', 'the broad market', 'broad market', 'indices', 'the indices',
+    'the economy',
+}
+_MARKET_LOOKUP_REJECT_RE = re.compile(
+    r'\b('
+    r'trading\s+volume|market\s+volume|today(?:[\'’]s|s)?\s+(?:trading\s+)?volume|'
+    r'volume\s+looking|the\s+market|stock\s+market|market\s+doing|market\s+breadth|'
+    r'market\s+pulse|market\s+update|market\s+posture|market\s+regime|market\s+sentiment|'
+    r'moving\s+the\s+market|driving\s+the\s+market|happening\s+(?:in|with|to)\s+the\s+market|'
+    r'sectors?|vix|treasury\s+yield|10y\s+yield|bond\s+yields?|wall\s+street'
+    r')\b',
+    re.IGNORECASE,
+)
+_MARKET_DISCLAIMER = "Educational market regime analysis, not personalized investment advice."
+_MARKET_ANCHOR_RE = re.compile(
+    r"\b(the\s+market|stock\s+market|markets|stocks|equities|wall\s+street|"
+    r"broad\s+market|overall\s+market|us\s+market|u\.s\.\s+market|indices|"
+    r"s&p\s*500|s&p|nasdaq|dow\s+jones|dow|russell\s*2000|russell|"
+    r"today['’]?s\s+market|market\s+today)\b",
+    re.IGNORECASE,
+)
+_BARE_BUY_OR_POSTURE_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:is\s+it|is\s+today|today\s+is)?\s*(?:a\s+)?good\s+(?:day|time)\s+to\s+"
+    r"(?:buy|sell|long|short|go\s+long|go\s+short|long\s+or\s+short|short\s+or\s+long|buy\s+or\s+sell|trade|invest)"
+    r"(?:\s+(?:today|right\s+now|now))?|"
+    r"should\s+i\s+(?:buy|sell|long|short|go\s+long|go\s+short|buy\s+or\s+sell|long\s+or\s+short)"
+    r"(?:\s+(?:today|right\s+now|now))?|"
+    r"(?:long\s+or\s+short|short\s+or\s+long|bullish\s+or\s+bearish|bearish\s+or\s+bullish)"
+    r"(?:\s+(?:today|right\s+now|now))?"
+    r")\s*[?.!]*\s*$",
+    re.IGNORECASE,
+)
+_POSSESSIVE_NON_COMPANY_WORDS = {
+    "today", "market", "week", "month", "year", "session", "it", "that",
+    "what", "who", "how", "where", "there", "here", "let", "fed", "us",
+}
+_SHORTING_INTENT_RE = re.compile(r"\b(short|shorting|short[-\s]?sell(?:ing)?)\b", re.IGNORECASE)
+_TOOL_NARRATION_STALL_RE = re.compile(
+    r"(?:"
+    r"\b(?:please\s+wait|one\s+moment|just\s+a\s+moment|hold\s+on|hang\s+tight|bear\s+with\s+me)\b"
+    r"|"
+    r"^\s*(?:sure[,!.]?\s+|okay[,!.]?\s+|ok[,!.]?\s+)?"
+    r"(?:i['’]m|i\s+am|let\s+me|i['’]ll|i\s+will)\s+"
+    r"(?:getting|get|fetching|fetch|pulling|pull|checking|check|looking\s+up|look\s+up|running|run|gathering|gather)\s+"
+    r"(?:a\s+|the\s+|some\s+)?(?:quick\s+)?(?:live\s+)?(?:snapshot|data|info|information|price|quote|analysis|details|numbers|update|news|chart|metrics)\b"
+    r")",
+    re.IGNORECASE,
+)
+_IMPERATIVE_DIRECTIVE_RE = re.compile(
+    r"^\s*(?:<[^>]+>\s*)*"
+    r"(?:"
+    r"(?:yes|no)[,!]?\s+(?:it(?:'s|’s|\s+is)\s+a\s+good\s+day\s+to\s+)?"
+    r"(?:buy|sell|short|go\s+long|go\s+short)\b"
+    r"|"
+    r"(?:buy|sell|short|go\s+long|go\s+short)\s+"
+    r"(?:now|immediately|today|the\s+market|stocks|everything|aggressively)\b"
+    r")[^.!?\n]*[.!?]?\s*",
+    re.IGNORECASE,
+)
 _TICKER_TOKEN_RE = re.compile(
     r'(?<![A-Za-z0-9_^])(\^[A-Za-z0-9]{1,8}(?:\.[A-Za-z0-9]{1,2})?|[A-Za-z]{2,6})(?![A-Za-z0-9_])'
 )
@@ -318,24 +410,53 @@ class AgentService:
         conversation_history: List[Dict[str, str]],
         model_key: str = "gemma3",
         last_analyzed_ticker: str = "",
+        active_scope: str = "",
     ) -> Dict[str, Any]:
         initial_context_ticker = (last_analyzed_ticker or "").upper().strip()
         current_context_ticker = initial_context_ticker
+        initial_scope = (active_scope or "").strip().lower()
+        turn_active_scope = initial_scope if initial_scope in ("market", "stock") else (
+            "stock" if initial_context_ticker else ""
+        )
         turn_active_ticker: str = ""
+        market_pulse_html: str = ""
 
         if self._is_clearly_out_of_scope(user_message, current_context_ticker):
             return {
                 "tool_updates": [],
                 "reply": _OUT_OF_SCOPE_REPLY,
                 "analysis_html": "",
+                "market_pulse_html": "",
                 "last_analyzed_ticker": current_context_ticker,
+                "active_scope": turn_active_scope,
             }
 
-        doing_match = re.fullmatch(
-            r"\s*how\s+is\s+(.+?)\s+doing\s*[?.!]*\s*", user_message, re.IGNORECASE
+        market_focus = self._classify_market_query(
+            user_message,
+            active_scope=initial_scope,
+            context_ticker=current_context_ticker,
         )
-        if doing_match and doing_match.group(1).lower() not in {"it", "this", "that"}:
-            return self._run_named_analysis(doing_match.group(1), current_context_ticker)
+        if market_focus:
+            return self._run_market_pulse(
+                user_message=user_message,
+                focus=market_focus,
+                conversation_history=conversation_history,
+                model_key=model_key,
+                current_context_ticker=current_context_ticker,
+            )
+
+        doing_match = re.fullmatch(
+            r"\s*how(?:'s|’s|\s+is|\s+are)\s+(.+?)\s+doing(?:\s+(?:today|right\s+now|now|lately|recently))?\s*[?.!]*\s*",
+            user_message,
+            re.IGNORECASE,
+        )
+        if doing_match:
+            doing_target = doing_match.group(1).strip(" ?.!,:;\"'")
+            if doing_target and doing_target.lower() not in _MARKET_DOING_SKIP_TARGETS:
+                named = self._run_named_analysis(doing_target, current_context_ticker)
+                named.setdefault("market_pulse_html", "")
+                named["active_scope"] = "stock"
+                return named
 
         # Explicit comparison requests are easier to answer deterministically than
         # through the single-stock tool loop, so handle them up front.
@@ -346,11 +467,16 @@ class AgentService:
                 preferred_ticker=current_context_ticker,
             )
             if forced:
+                forced.setdefault("market_pulse_html", "")
+                forced["active_scope"] = "stock"
                 return forced
 
         direct_target = self._extract_direct_analysis_target(user_message)
         if direct_target:
-            return self._run_named_analysis(direct_target, current_context_ticker)
+            named = self._run_named_analysis(direct_target, current_context_ticker)
+            named.setdefault("market_pulse_html", "")
+            named["active_scope"] = "stock"
+            return named
 
         # Inject a hint listing the exact tokens the user typed so the LLM
         # can't mangle ticker symbols like CMCSA → CMSA.
@@ -366,6 +492,7 @@ class AgentService:
         analysis_html: str = ""
         tool_context: List[str] = []
         citations: List[Dict[str, str]] = []
+        stock_market_backdrop: str = ""
         turn_state: Dict[str, Any] = {
             "resolved_attempted": False,
             "resolved_ticker": "",
@@ -380,6 +507,25 @@ class AgentService:
             "lookup_prefetched": False,
             "lookup_subject": "",
         }
+
+        # Decision #2: Bare "Is it a good day to buy?" / "Should I buy today?" right
+        # after analyzing a stock stays in stock scope for that ticker AND weaves in
+        # a 1-line broad market backdrop.
+        if (
+            current_context_ticker
+            and initial_scope != "market"
+            and self._is_bare_buy_or_posture_question(user_message)
+            and not self._has_explicit_security_reference(user_message)
+        ):
+            stock_market_backdrop = self._fetch_market_backdrop_line()
+            if stock_market_backdrop:
+                turn_active_ticker = current_context_ticker
+                turn_active_scope = "stock"
+                tool_context.append(
+                    f"[BROAD MARKET BACKDROP]\n{stock_market_backdrop}\n"
+                    f"[SYSTEM NOTE: The user is asking about the active stock {current_context_ticker}. "
+                    f"Evaluate {current_context_ticker} and include this 1-line broad market backdrop in your reply.]"
+                )
 
         # Pre-fetch company lookup data in Python so lookups finish in 1 LLM call
         # (or 0 LLM calls for empty/out-of-scope results) instead of 3-4 round-trips.
@@ -441,6 +587,34 @@ class AgentService:
 
             if not match and not plain_call:
                 reply = _TOOL_CALL_RE.sub("", raw).strip()
+                # Guardrail: small local LLMs sometimes narrate a tool call ("I'm getting a quick
+                # snapshot for CMCSA. Please wait.") instead of emitting <tool_call>. Retry once
+                # with a strict correction, or execute the snapshot directly if it stalls again.
+                if (
+                    not analysis_html
+                    and not market_pulse_html
+                    and self._looks_like_tool_narration_stall(reply)
+                ):
+                    if iteration < MAX_TOOL_ITERATIONS - 1 and not turn_state.get("narration_retried"):
+                        turn_state["narration_retried"] = True
+                        tool_context.append(
+                            "[SYSTEM ERROR: Do NOT tell the user to wait or narrate fetching data. "
+                            "Output ONLY a valid <tool_call>{\"name\": \"...\", \"args\": {...}}</tool_call> block right now.]"
+                        )
+                        continue
+                    recovered = self._recover_from_narration_stall(
+                        user_message=user_message,
+                        current_context_ticker=current_context_ticker,
+                        model_key=model_key,
+                        tool_updates=tool_updates,
+                        tool_context=tool_context,
+                        turn_state=turn_state,
+                    )
+                    if recovered is not None:
+                        reply, current_context_ticker = recovered
+                        if turn_state.get("resolved_ticker"):
+                            turn_active_ticker = turn_state["resolved_ticker"]
+
                 # Guardrail: if the model skipped tools for an analysis request,
                 # force the rich analysis flow so UI cards (chart + heatmap) render.
                 if not analysis_html and (
@@ -509,19 +683,33 @@ class AgentService:
                         tool_updates.append("🌐 Added source links...")
                 if not canned_reply:
                     reply = self._compact_reply_text(reply, has_analysis_html=bool(analysis_html))
+                if stock_market_backdrop and not market_pulse_html:
+                    reply = self._append_market_backdrop_if_missing(reply, stock_market_backdrop)
                 reply = self.formatter.append_citations_html(reply, citations)
-                analyze_ticker = self._select_analyze_ticker(
-                    user_message=user_message,
-                    reply=reply,
-                    analysis_html=analysis_html,
-                    canned_reply=canned_reply,
-                    active_ticker=turn_active_ticker,
+                is_market_turn = bool(market_pulse_html) or turn_active_scope == "market"
+                final_scope = "market" if is_market_turn else (
+                    "stock" if (analysis_html or turn_active_ticker or current_context_ticker) else turn_active_scope
+                )
+                analyze_ticker = (
+                    ""
+                    if is_market_turn
+                    else self._select_analyze_ticker(
+                        user_message=user_message,
+                        reply=reply,
+                        analysis_html=analysis_html,
+                        canned_reply=canned_reply,
+                        active_ticker=turn_active_ticker,
+                    )
                 )
                 response_dict: Dict[str, Any] = {
                     "tool_updates": tool_updates,
                     "reply": reply,
                     "analysis_html": analysis_html,
-                    "last_analyzed_ticker": current_context_ticker,
+                    "market_pulse_html": market_pulse_html,
+                    "last_analyzed_ticker": (
+                        initial_context_ticker if is_market_turn else current_context_ticker
+                    ),
+                    "active_scope": final_scope,
                 }
                 if analyze_ticker:
                     response_dict["analyze_ticker"] = analyze_ticker
@@ -738,12 +926,18 @@ class AgentService:
                                         f"I ran a full analysis for {current_context_ticker}. "
                                         "See the detailed recommendation card below."
                                     )
+                                    if stock_market_backdrop:
+                                        reply = self._append_market_backdrop_if_missing(
+                                            reply, stock_market_backdrop
+                                        )
                                     reply = self.formatter.append_citations_html(reply, citations)
                                     return {
                                         "tool_updates": tool_updates,
                                         "reply": reply,
                                         "analysis_html": analysis_html,
+                                        "market_pulse_html": "",
                                         "last_analyzed_ticker": current_context_ticker,
+                                        "active_scope": "stock",
                                     }
                 elif tool_name == "get_stock_snapshot":
                     turn_state["snapshot_attempted"] = True
@@ -800,6 +994,18 @@ class AgentService:
                         "Use get_earnings output for date anchors only, then call web_search for recap/transcript sources.]"
                     )
 
+            if tool_name == "get_market_pulse":
+                try:
+                    mp_data = json.loads(result_str)
+                    if isinstance(mp_data, dict):
+                        mp_html = mp_data.pop("market_pulse_html", "")
+                        if isinstance(mp_html, str) and mp_html:
+                            market_pulse_html = mp_html
+                        turn_active_scope = "market"
+                        result_str = json.dumps(mp_data)
+                except Exception:
+                    pass
+
             if tool_name == "run_full_analysis":
                 try:
                     result_data = json.loads(result_str)
@@ -816,12 +1022,18 @@ class AgentService:
                                 f"I ran a full analysis for {current_context_ticker}. "
                                 "See the detailed recommendation card below."
                             )
+                            if stock_market_backdrop:
+                                reply = self._append_market_backdrop_if_missing(
+                                    reply, stock_market_backdrop
+                                )
                             reply = self.formatter.append_citations_html(reply, citations)
                             return {
                                 "tool_updates": tool_updates,
                                 "reply": reply,
                                 "analysis_html": analysis_html,
+                                "market_pulse_html": "",
                                 "last_analyzed_ticker": current_context_ticker,
+                                "active_scope": "stock",
                             }
                         compact = {
                             k: v for k, v in result_data.items()
@@ -909,20 +1121,34 @@ class AgentService:
                 tool_updates.append("🌐 Added source links...")
         if not canned_reply:
             reply = self._compact_reply_text(reply, has_analysis_html=bool(analysis_html))
+        if stock_market_backdrop and not market_pulse_html:
+            reply = self._append_market_backdrop_if_missing(reply, stock_market_backdrop)
         reply = self.formatter.append_citations_html(reply, citations)
         final_reply = _TOOL_CALL_RE.sub("", reply).strip()
-        analyze_ticker = self._select_analyze_ticker(
-            user_message=user_message,
-            reply=final_reply,
-            analysis_html=analysis_html,
-            canned_reply=canned_reply,
-            active_ticker=turn_active_ticker,
+        is_market_turn = bool(market_pulse_html) or turn_active_scope == "market"
+        final_scope = "market" if is_market_turn else (
+            "stock" if (analysis_html or turn_active_ticker or current_context_ticker) else turn_active_scope
+        )
+        analyze_ticker = (
+            ""
+            if is_market_turn
+            else self._select_analyze_ticker(
+                user_message=user_message,
+                reply=final_reply,
+                analysis_html=analysis_html,
+                canned_reply=canned_reply,
+                active_ticker=turn_active_ticker,
+            )
         )
         response_dict = {
             "tool_updates": tool_updates,
             "reply": final_reply,
             "analysis_html": analysis_html,
-            "last_analyzed_ticker": current_context_ticker,
+            "market_pulse_html": market_pulse_html,
+            "last_analyzed_ticker": (
+                initial_context_ticker if is_market_turn else current_context_ticker
+            ),
+            "active_scope": final_scope,
         }
         if analyze_ticker:
             response_dict["analyze_ticker"] = analyze_ticker
@@ -1212,8 +1438,12 @@ class AgentService:
         return has_explicit_analysis_intent and not (has_general_info_intent and "should i" not in text)
 
     def _looks_like_comparison_request(self, user_message: str) -> bool:
-        """Detect explicit two-stock comparison requests."""
-        return bool(_COMPARISON_SIGNAL_RE.search(user_message or ""))
+        """Detect explicit two-stock comparison requests while ignoring binary market idioms."""
+        text = (user_message or "").strip()
+        if not text:
+            return False
+        sanitized = _NON_COMPARISON_IDIOM_RE.sub(" ", text)
+        return bool(_COMPARISON_SIGNAL_RE.search(sanitized))
 
     def _force_stock_comparison(
         self,
@@ -1668,6 +1898,16 @@ class AgentService:
                 title = (item.get("title") or "Source").strip()
                 if url:
                     citations.append({"title": title, "url": url, "source": "Web"})
+
+        elif tool_name == "get_market_pulse":
+            for item in data.get("headlines", [])[:3]:
+                if not isinstance(item, dict):
+                    continue
+                url = normalize_result_url((item.get("url") or "").strip())
+                title = (item.get("headline") or item.get("title") or "Market News").strip()
+                source = (item.get("source") or "Market News").strip()
+                if url:
+                    citations.append({"title": title, "url": url, "source": source})
 
         return citations
 
@@ -2492,6 +2732,10 @@ class AgentService:
         )):
             return ""
 
+        # Reject broad-market / volume / breadth metric phrases so they never enter company lookup.
+        if _MARKET_LOOKUP_REJECT_RE.search(cleaned_lower) or cleaned_lower.endswith("looking like"):
+            return ""
+
         article_free = re.sub(r"^(?:the|a|an)\s+", "", stripped_lower).strip()
         if not article_free or article_free in _GENERIC_LOOKUP_REFS:
             return ""
@@ -2501,6 +2745,640 @@ class AgentService:
             return ""
 
         return re.sub(r"^(?:the|a|an)\s+", "", stripped, flags=re.IGNORECASE).strip()
+
+    # ------------------------------------------------------------------
+    # General Market-Level Q&A (V1) routing, synthesis, and guardrails
+    # ------------------------------------------------------------------
+
+    def _has_explicit_security_reference(self, user_message: str) -> bool:
+        """Return True when the prompt names an explicit stock/ETF/index symbol."""
+        text = (user_message or "").strip()
+        if not text:
+            return False
+        if self._parse_index_directive(text):
+            return True
+        if re.search(r"(?<![A-Za-z0-9_^])\^[A-Za-z0-9]{1,8}", text):
+            return True
+
+        # Strict uppercase ticker symbols (e.g. SPY, QQQ, AAPL, NVDA, MSFT, XLK)
+        upper_tokens = re.findall(
+            r"(?<![A-Za-z0-9_^])([A-Z]{2,6}(?:\.[A-Z]{1,2})?)(?![A-Za-z0-9_])",
+            text,
+        )
+        for tok in upper_tokens:
+            if (
+                tok.lower() in _SKIP_WORDS
+                or tok in _TICKER_NOISE
+                or tok in _MARKET_NON_TICKER_ABBREVS
+            ):
+                continue
+            return True
+
+        # Possessive company name (e.g. "Nvidia's trading volume", "Apple's volume")
+        for poss in re.findall(r"\b([A-Za-z]{2,})['’]s\b", text):
+            if poss.lower() not in _POSSESSIVE_NON_COMPANY_WORDS:
+                return True
+
+        # Single-security "How is <entity> doing?" where <entity> is not a market phrase
+        doing_m = re.fullmatch(
+            r"\s*how(?:'s|’s|\s+is|\s+are)\s+(.+?)\s+doing(?:\s+today)?\s*[?.!]*\s*",
+            text,
+            re.IGNORECASE,
+        )
+        if doing_m:
+            target = doing_m.group(1).strip(" ?.!,:;\"'").lower()
+            if target and target not in _MARKET_DOING_SKIP_TARGETS:
+                return True
+
+        return False
+
+    def _is_bare_buy_or_posture_question(self, user_message: str) -> bool:
+        """Return True for bare directional questions like 'Is it a good day to buy?' without market noun."""
+        text = (user_message or "").strip()
+        if not text:
+            return False
+        if _MARKET_ANCHOR_RE.search(text):
+            return False
+        return bool(_BARE_BUY_OR_POSTURE_RE.search(text))
+
+    def _classify_market_query(
+        self,
+        user_message: str,
+        active_scope: str = "",
+        context_ticker: str = "",
+    ) -> Optional[str]:
+        """Classify general US market queries into focus ('pulse'|'volume'|'posture'|'sectors') or None."""
+        text = (user_message or "").strip()
+        if not text or _GREETING_RE.match(text):
+            return None
+        if self._parse_index_directive(text):
+            return None
+        if re.search(r"(?<![A-Za-z0-9_^])\^[A-Za-z0-9]{1,8}", text):
+            return None
+        if re.match(
+            r"^\s*(?:please\s+)?(?:run\s+(?:a\s+|an\s+)?)?(?:full\s+)?analy[sz]e\b",
+            text,
+            re.IGNORECASE,
+        ):
+            return None
+        if self._has_explicit_security_reference(text):
+            return None
+        if self._is_general_financial_concept_question(text):
+            return None
+
+        lowered = text.lower()
+        scope = (active_scope or "").strip().lower()
+        has_market_anchor = bool(_MARKET_ANCHOR_RE.search(lowered))
+
+        # Preserve single-stock pronoun follow-ups unless the prompt explicitly mentions the market.
+        if not has_market_anchor and re.search(
+            r"\b(this stock|the stock|that stock|this company|the company|this ticker|its\s+)\b",
+            lowered,
+        ):
+            return None
+
+        # 1. Sector leadership & breadth
+        if re.search(
+            r"\b(?:"
+            r"(?:which|what)\s+sectors?|"
+            r"sectors?\s+(?:are\s+)?(?:leading|lagging|up|down|green|red|outperforming|underperforming|winning|losing|strong|weak)|"
+            r"(?:leading|lagging|top|worst|best)\s+sectors?|"
+            r"sector\s+(?:breadth|rotation|performance|leaders|laggards|leadership|breakdown|summary)|"
+            r"market\s+breadth|"
+            r"breadth\s+(?:today|looking|right\s+now)|"
+            r"is\s+(?:this|the)\s+(?:rally|move|selloff|market)\s+(?:broad|narrow)|"
+            r"broad\s+or\s+(?:just\s+tech|narrow)|"
+            r"defensives?\s+(?:vs\.?|versus|or)\s+cyclicals?|"
+            r"cyclicals?\s+(?:vs\.?|versus|or)\s+defensives?"
+            r")\b",
+            lowered,
+        ):
+            return "sectors"
+
+        # 2. Trading volume & participation
+        if re.search(
+            r"\b(?:"
+            r"today['’]?s?\s+trading\s+volume|"
+            r"trading\s+volume|"
+            r"market\s+volume|"
+            r"market\s+participation|"
+            r"volume\s+(?:looking\s+like|today|right\s+now|heavy\s+or\s+light|light\s+or\s+heavy)|"
+            r"is\s+(?:today['’]?s?\s+)?(?:trading\s+)?volume\s+(?:heavy|light|high|low|normal|elevated|strong|weak)|"
+            r"(?:buyers|sellers)\s+(?:showing\s+)?conviction|"
+            r"(?:buying|selling|volume)\s+conviction"
+            r")\b",
+            lowered,
+        ):
+            return "volume"
+        if scope == "market" and re.search(r"\b(volume|rvol|participation)\b", lowered):
+            return "volume"
+
+        # 3. Directional posture ("buy", "long or short", "bullish or bearish")
+        if has_market_anchor and re.search(
+            r"\b(?:"
+            r"good\s+(?:day|time)\s+to\s+(?:buy|sell|long|short|go\s+long|go\s+short|trade|invest)|"
+            r"should\s+i\s+(?:buy|sell|long|short|go\s+long|go\s+short)|"
+            r"long\s+or\s+short|short\s+or\s+long|go\s+long|go\s+short|"
+            r"short\s+the\s+market|buy\s+the\s+market|"
+            r"bullish\s+or\s+bearish|bearish\s+or\s+bullish|bullish|bearish|"
+            r"risk[-\s]?on|risk[-\s]?off|posture|regime|safe\s+to\s+buy|buy\s+the\s+dip"
+            r")\b",
+            lowered,
+        ):
+            return "posture"
+
+        if self._is_bare_buy_or_posture_question(text):
+            # PRD Decision #2: if a stock is active and we are not in market scope,
+            # stay in stock scope (and inject a 1-line broad market backdrop).
+            if context_ticker and scope != "market":
+                return None
+            return "posture"
+
+        # 4. General market pulse / daily snapshot / off-hours / catalysts
+        if re.search(
+            r"(?:"
+            r"\bhow(?:'s|’s|\s+is|\s+are)\s+(?:the\s+)?(?:us\s+|u\.s\.\s+|stock\s+|broad\s+|overall\s+)?(?:market|markets|stocks|equities|wall\s+street)\b|"
+            r"\b(?:market\s+(?:update|pulse|summary|overview|recap|snapshot|status|check|news|headlines|today|right\s+now)|today['’]?s?\s+market|daily\s+market)\b|"
+            r"\b(?:are\s+stocks|is\s+the\s+market|are\s+(?:the\s+)?markets)\s+(?:up\s+or\s+down|down\s+or\s+up|green\s+or\s+red|up|down|green|red|open|closed|rallying|selling\s+off|falling|rising)\b|"
+            r"\b(?:why\s+(?:is|are)\s+(?:the\s+market|markets|stocks)\s+(?:up|down|rallying|falling|dropping|selling\s+off|green|red)|"
+            r"what(?:'s|’s|\s+is)\s+(?:moving|driving|happening\s+(?:in|with|to))\s+(?:the\s+market|markets|stocks)|"
+            r"what\s+happened\s+(?:in|to)\s+the\s+market)\b|"
+            r"\b(?:pre[-\s]?market|after[-\s]?hours|overnight|weekend|holiday)\s+(?:market\s+)?(?:update|pulse|check|status|summary|recap)\b|"
+            r"\b(?:is\s+the\s+market\s+(?:open|closed)|market\s+hours)\b"
+            r")",
+            lowered,
+        ):
+            return "pulse"
+
+        if scope == "market" and re.search(
+            r"\b(vix|volatility|10y|treasury|yields?|rates?|movers|gainers|losers|headlines|catalysts?)\b",
+            lowered,
+        ):
+            return "pulse"
+
+        return None
+
+    @staticmethod
+    def _looks_like_market_catalyst_query(user_message: str) -> bool:
+        lowered = (user_message or "").lower()
+        return any(
+            kw in lowered
+            for kw in (
+                "why", "moving", "driving", "news", "headline", "headlines",
+                "catalyst", "happening", "happened", "update", "recap",
+            )
+        )
+
+    def _fetch_market_backdrop_line(self) -> str:
+        """Fail-open helper returning a 1-line broad-market summary for contextual stock replies."""
+        try:
+            stock_svc = getattr(self.executor, "stock_service", None)
+            if stock_svc is None or not hasattr(stock_svc, "get_market_pulse"):
+                return ""
+            report = stock_svc.get_market_pulse()
+            if report is not None and hasattr(report, "to_one_line_backdrop"):
+                return (report.to_one_line_backdrop() or "").strip()
+        except Exception as exc:
+            logger.debug("Market backdrop pre-fetch failed: %s", exc)
+        return ""
+
+    @staticmethod
+    def _append_market_backdrop_if_missing(reply: str, backdrop_line: str) -> str:
+        """Guarantee the 1-line broad-market backdrop is visible in bare-buy stock replies."""
+        if not backdrop_line:
+            return reply
+        lowered = (reply or "").lower()
+        if "broad market backdrop" in lowered or ("vix" in lowered and "s&p 500" in lowered):
+            return reply
+        return f"{reply}<br><br><b>Broad Market Context:</b> {html.escape(backdrop_line)}"
+
+    @staticmethod
+    def _build_market_pulse_llm_context(payload: Dict[str, Any], focus: str) -> str:
+        """Build a compact, strictly factual plain-text summary for 1-shot LLM synthesis."""
+        lines: List[str] = [f"Focus: {focus}"]
+
+        sess = payload.get("session") or {}
+        if sess:
+            sess_line = f"Session: {sess.get('label', 'Unknown')} ({sess.get('state', '')}) as of {sess.get('as_of_et', '')}"
+            if sess.get("last_completed_session_date"):
+                sess_line += f" | Last completed session: {sess['last_completed_session_date']}"
+            if sess.get("delay_note"):
+                sess_line += f" | Note: {sess['delay_note']}"
+            lines.append(sess_line)
+
+        posture = payload.get("posture") or {}
+        if posture:
+            lines.append(
+                f"Regime Posture: {posture.get('regime_label', 'Mixed / Cautious')} "
+                f"(pill: {posture.get('pill_label', 'Cautious')})"
+            )
+            if posture.get("supporting_signals"):
+                lines.append("Supporting signals: " + " ; ".join(posture["supporting_signals"]))
+            if posture.get("cautionary_signals"):
+                lines.append("Cautionary signals: " + " ; ".join(posture["cautionary_signals"]))
+
+        indices = payload.get("indices") or []
+        if indices:
+            idx_bits = []
+            for item in indices:
+                px = item.get("price")
+                chg = item.get("change_pct")
+                px_s = f"{px:,.2f}" if isinstance(px, (int, float)) else "N/A"
+                chg_s = f"{chg:+.2f}%" if isinstance(chg, (int, float)) else "N/A"
+                idx_bits.append(f"{item.get('name', item.get('symbol'))}: {px_s} ({chg_s})")
+            lines.append("Indices: " + " | ".join(idx_bits))
+
+        vr = payload.get("volatility_rates") or {}
+        if vr:
+            vr_bits = []
+            if vr.get("vix_level") is not None:
+                vix_chg = vr.get("vix_change_pct")
+                vix_chg_s = f" ({vix_chg:+.1f}%)" if isinstance(vix_chg, (int, float)) else ""
+                vr_bits.append(f"VIX: {vr['vix_level']:.2f}{vix_chg_s} [{vr.get('vix_band', '')}]")
+            if vr.get("tnx_yield_pct") is not None:
+                bps = vr.get("tnx_change_bps")
+                bps_s = f" ({bps:+.1f} bps)" if isinstance(bps, (int, float)) else ""
+                vr_bits.append(f"10Y Yield: {vr['tnx_yield_pct']:.2f}%{bps_s}")
+            if vr_bits:
+                lines.append("Volatility & Rates: " + " | ".join(vr_bits))
+
+        vol = payload.get("volume") or {}
+        if vol:
+            paced = vol.get("composite_paced_rvol")
+            raw_rv = vol.get("composite_raw_rvol")
+            band = vol.get("band", "Unavailable")
+            dir_ctx = vol.get("direction_context", "")
+            vol_str = f"Composite ETF Volume (SPY/QQQ/IWM): band={band}"
+            if isinstance(paced, (int, float)):
+                vol_str += f", paced_rvol={paced:.2f}x"
+            if isinstance(raw_rv, (int, float)):
+                vol_str += f", raw_rvol={raw_rv:.2f}x"
+            if dir_ctx:
+                vol_str += f" ({dir_ctx})"
+            if vol.get("caveat"):
+                vol_str += f" | Caveat: {vol['caveat']}"
+            lines.append(vol_str)
+            comp_bits = []
+            for comp in vol.get("components") or []:
+                c_paced = comp.get("paced_rvol")
+                c_raw = comp.get("raw_rvol")
+                c_chg = comp.get("change_pct")
+                rv_s = (
+                    f"{c_paced:.2f}x paced"
+                    if isinstance(c_paced, (int, float))
+                    else (f"{c_raw:.2f}x raw" if isinstance(c_raw, (int, float)) else "N/A")
+                )
+                chg_s = f"{c_chg:+.2f}%" if isinstance(c_chg, (int, float)) else "N/A"
+                comp_bits.append(f"{comp.get('symbol')}: {chg_s}, {rv_s} ({comp.get('band', '')})")
+            if comp_bits:
+                lines.append("ETF Volume Breakdown: " + " | ".join(comp_bits))
+
+        sb = payload.get("sector_breadth") or {}
+        if sb and sb.get("total_count"):
+            leaders = ", ".join(
+                f"{s.get('sector')} ({s.get('symbol')} {s.get('change_pct'):+.2f}%)"
+                for s in (sb.get("leaders") or [])
+                if isinstance(s.get("change_pct"), (int, float))
+            )
+            laggards = ", ".join(
+                f"{s.get('sector')} ({s.get('symbol')} {s.get('change_pct'):+.2f}%)"
+                for s in (sb.get("laggards") or [])
+                if isinstance(s.get("change_pct"), (int, float))
+            )
+            sb_line = (
+                f"Sector Breadth: {sb.get('advancing_count')}/{sb.get('total_count')} green | "
+                f"Tilt: {sb.get('rotation_tilt', 'N/A')}"
+            )
+            if leaders:
+                sb_line += f" | Leaders: {leaders}"
+            if laggards:
+                sb_line += f" | Laggards: {laggards}"
+            if isinstance(sb.get("rsp_spy_spread_pct"), (int, float)):
+                sb_line += f" | RSP vs SPY spread: {sb['rsp_spy_spread_pct']:+.2f}%"
+            lines.append(sb_line)
+
+        headlines = payload.get("headlines") or []
+        if headlines:
+            hl_bits = [f"{h.get('headline', '')} ({h.get('source', '')})" for h in headlines[:3] if h.get("headline")]
+            if hl_bits:
+                lines.append("Top Headlines: " + " | ".join(hl_bits))
+
+        return "\n".join(lines)
+
+    @staticmethod
+    def _build_deterministic_market_pulse_reply(
+        payload: Dict[str, Any],
+        focus: str,
+        user_message: str,
+    ) -> str:
+        """Grounded deterministic HTML fallback when LLM is unavailable or returns transient error."""
+        sess = payload.get("session") or {}
+        posture = payload.get("posture") or {}
+        indices = payload.get("indices") or []
+        vol = payload.get("volume") or {}
+        vr = payload.get("volatility_rates") or {}
+        sb = payload.get("sector_breadth") or {}
+
+        bullets: List[str] = []
+        sess_label = html.escape(str(sess.get("label") or "US Market"))
+        as_of = html.escape(str(sess.get("as_of_et") or ""))
+        regime_label = html.escape(str(posture.get("regime_label") or "Mixed / Cautious"))
+        last_date = html.escape(str(sess.get("last_completed_session_date") or ""))
+
+        if focus == "volume":
+            paced = vol.get("composite_paced_rvol")
+            raw_rv = vol.get("composite_raw_rvol")
+            band = html.escape(str(vol.get("band") or "Unavailable"))
+            dir_ctx = html.escape(str(vol.get("direction_context") or ""))
+            if isinstance(paced, (int, float)):
+                bullets.append(
+                    f"<li><b>Participation ({sess_label} · {as_of}):</b> Composite liquid ETF volume "
+                    f"(SPY/QQQ/IWM) is pacing at <b>{paced:.2f}x</b> the 20-day completed average "
+                    f"(<b>{band}</b>{(' ' + dir_ctx) if dir_ctx else ''}).</li>"
+                )
+            elif isinstance(raw_rv, (int, float)):
+                bullets.append(
+                    f"<li><b>Participation ({sess_label} · {as_of}):</b> Raw ETF volume stands at "
+                    f"<b>{raw_rv:.2f}x</b> of the 20-day average (<b>{band}</b>).</li>"
+                )
+            else:
+                bullets.append(
+                    f"<li><b>Participation ({sess_label} · {as_of}):</b> Volume status is currently <b>{band}</b>.</li>"
+                )
+
+            comp_parts = []
+            for comp in vol.get("components") or []:
+                sym = html.escape(str(comp.get("symbol") or ""))
+                c_paced = comp.get("paced_rvol")
+                c_raw = comp.get("raw_rvol")
+                c_chg = comp.get("change_pct")
+                rv_txt = (
+                    f"{c_paced:.2f}x"
+                    if isinstance(c_paced, (int, float))
+                    else (f"{c_raw:.2f}x raw" if isinstance(c_raw, (int, float)) else "N/A")
+                )
+                chg_txt = f"{c_chg:+.2f}%" if isinstance(c_chg, (int, float)) else "N/A"
+                comp_parts.append(f"{sym} {chg_txt} ({rv_txt})")
+            if comp_parts:
+                bullets.append(f"<li><b>ETF Breakdown:</b> {' · '.join(comp_parts)}.</li>")
+            if vol.get("caveat"):
+                bullets.append(f"<li><b>Session Context:</b> {html.escape(str(vol['caveat']))}</li>")
+
+        elif focus == "sectors":
+            if sb and sb.get("total_count"):
+                leaders = ", ".join(
+                    f"{html.escape(str(s.get('sector')))} ({html.escape(str(s.get('symbol')))} {s.get('change_pct'):+.2f}%)"
+                    for s in (sb.get("leaders") or [])
+                    if isinstance(s.get("change_pct"), (int, float))
+                )
+                laggards = ", ".join(
+                    f"{html.escape(str(s.get('sector')))} ({html.escape(str(s.get('symbol')))} {s.get('change_pct'):+.2f}%)"
+                    for s in (sb.get("laggards") or [])
+                    if isinstance(s.get("change_pct"), (int, float))
+                )
+                bullets.append(
+                    f"<li><b>Sector Breadth ({sess_label} · {as_of}):</b> "
+                    f"<b>{sb.get('advancing_count')}/{sb.get('total_count')}</b> SPDR sectors are advancing "
+                    f"with a <b>{html.escape(str(sb.get('rotation_tilt') or 'Balanced'))}</b> tilt.</li>"
+                )
+                if leaders or laggards:
+                    bullets.append(
+                        f"<li><b>Leaders & Laggards:</b> Leading: {leaders or 'N/A'} · Lagging: {laggards or 'N/A'}.</li>"
+                    )
+                if isinstance(sb.get("rsp_spy_spread_pct"), (int, float)):
+                    spread = sb["rsp_spy_spread_pct"]
+                    interp = "broader participation beyond mega-caps" if spread >= 0 else "narrower mega-cap leadership"
+                    bullets.append(
+                        f"<li><b>Equal-Weight Check (RSP vs SPY):</b> Spread is <b>{spread:+.2f}%</b>, pointing to {interp}.</li>"
+                    )
+            else:
+                bullets.append(
+                    f"<li><b>Sector Breadth ({sess_label} · {as_of}):</b> Sector ETF data is temporarily unavailable.</li>"
+                )
+
+        elif focus == "posture":
+            supp = posture.get("supporting_signals") or []
+            caut = posture.get("cautionary_signals") or []
+            bullets.append(
+                f"<li><b>Regime Posture ({sess_label} · {as_of}):</b> Current US market conditions read as "
+                f"<b>{regime_label}</b> based on trend, breadth, volatility/rates, and ETF volume.</li>"
+            )
+            if supp:
+                bullets.append(f"<li><b>Supporting Signals:</b> {html.escape(str(supp[0]))}</li>")
+            if caut:
+                bullets.append(f"<li><b>Cautionary Signals:</b> {html.escape(str(caut[0]))}</li>")
+            bullets.append(
+                "<li><b>Horizon Distinction:</b> Short-term tactical trading (intraday/days) is far more "
+                "sensitive to VIX swings, rates, and volume confirmation than long-term investing (months/years), "
+                "which relies on time horizon and diversification rather than single-day timing.</li>"
+            )
+            if _SHORTING_INTENT_RE.search(user_message or ""):
+                bullets.append(
+                    "<li><b>Short-Selling Risk:</b> Short positions carry asymmetric risk — theoretical "
+                    "downside is unlimited, and sharp short-covering rallies or squeezes can occur rapidly, "
+                    "especially when VIX is elevated or the primary trend remains upward.</li>"
+                )
+
+        else:
+            # Default: pulse
+            idx_bits = []
+            for item in indices:
+                chg = item.get("change_pct")
+                px = item.get("price")
+                if isinstance(px, (int, float)) and isinstance(chg, (int, float)):
+                    idx_bits.append(f"{html.escape(str(item.get('name')))} {px:,.2f} ({chg:+.2f}%)")
+            session_suffix = f" (last completed session: {last_date})" if (not sess.get("is_open") and last_date) else ""
+            bullets.append(
+                f"<li><b>Market Snapshot ({sess_label} · {as_of}{session_suffix}):</b> "
+                f"Regime reads <b>{regime_label}</b>. "
+                + ("; ".join(idx_bits) + "." if idx_bits else "")
+                + "</li>"
+            )
+            vix_bits = []
+            if vr.get("vix_level") is not None:
+                vix_bits.append(f"VIX at <b>{vr['vix_level']:.2f}</b> ({html.escape(str(vr.get('vix_band', '')) )})")
+            if vr.get("tnx_yield_pct") is not None:
+                bps = vr.get("tnx_change_bps")
+                bps_s = f" ({bps:+.1f} bps)" if isinstance(bps, (int, float)) else ""
+                vix_bits.append(f"10Y yield at <b>{vr['tnx_yield_pct']:.2f}%</b>{bps_s}")
+            if vol.get("composite_paced_rvol") is not None:
+                vix_bits.append(
+                    f"ETF volume pacing <b>{vol['composite_paced_rvol']:.2f}x</b> ({html.escape(str(vol.get('band', '')))})"
+                )
+            elif vol.get("band") and vol.get("band") != "Unavailable":
+                vix_bits.append(f"ETF volume: <b>{html.escape(str(vol['band']))}</b>")
+            if vix_bits:
+                bullets.append(f"<li><b>Volatility, Rates & Volume:</b> {' · '.join(vix_bits)}.</li>")
+            if sb and sb.get("total_count"):
+                bullets.append(
+                    f"<li><b>Breadth:</b> <b>{sb.get('advancing_count')}/{sb.get('total_count')}</b> SPDR sectors advancing "
+                    f"({html.escape(str(sb.get('rotation_tilt') or 'Balanced'))}).</li>"
+                )
+
+        body = f"<ul>{''.join(bullets)}</ul>"
+        if focus == "posture" or _SHORTING_INTENT_RE.search(user_message or ""):
+            body += f"<br><small>{_MARKET_DISCLAIMER}</small>"
+        return body
+
+    @staticmethod
+    def _ensure_market_compliance_framing(
+        reply: str,
+        payload: Dict[str, Any],
+        focus: str,
+        user_message: str,
+    ) -> str:
+        """Enforce non-directive framing, horizon separation, and short-risk callouts."""
+        cleaned = _IMPERATIVE_DIRECTIVE_RE.sub("", (reply or "").strip()).strip()
+        if not cleaned:
+            cleaned = AgentService._build_deterministic_market_pulse_reply(payload, focus, user_message)
+
+        asks_short = bool(_SHORTING_INTENT_RE.search(user_message or ""))
+        needs_directional_guard = focus == "posture" or asks_short
+        if not needs_directional_guard:
+            return cleaned
+
+        lowered = cleaned.lower()
+        additions: List[str] = []
+
+        if not any(term in lowered for term in ("short-term", "short term", "long-term", "long term", "tactical")):
+            additions.append(
+                "<b>Horizon note:</b> Short-term tactical trading (intraday/days) is driven by volatility, "
+                "breadth, and volume confirmation, whereas long-term investing (months/years) depends on "
+                "time horizon and diversification rather than single-day timing."
+            )
+
+        if asks_short and not any(
+            term in lowered for term in ("squeeze", "short-covering", "short covering", "asymmetric", "unlimited")
+        ):
+            additions.append(
+                "<b>Short-selling risk:</b> Shorting carries asymmetric risk (unlimited theoretical downside) "
+                "and exposure to sharp short-covering rallies or squeezes, especially in elevated-VIX or uptrending regimes."
+            )
+
+        if additions:
+            cleaned = cleaned + "<br><br>" + "<br>".join(additions)
+
+        if "not personalized" not in cleaned.lower() and "educational" not in cleaned.lower():
+            cleaned = cleaned + f"<br><small>{_MARKET_DISCLAIMER}</small>"
+
+        return cleaned
+
+    def _run_market_pulse(
+        self,
+        *,
+        user_message: str,
+        focus: str,
+        conversation_history: List[Dict[str, str]],
+        model_key: str,
+        current_context_ticker: str,
+    ) -> Dict[str, Any]:
+        """Fast-path handler for general US market-level Q&A."""
+        tool_updates: List[str] = []
+        result_str, label = self.executor.execute("get_market_pulse", {"focus": focus})
+        tool_updates.append(label)
+
+        try:
+            payload = json.loads(result_str)
+        except Exception:
+            payload = {"available": False}
+
+        if not isinstance(payload, dict):
+            payload = {"available": False}
+
+        market_pulse_html = str(payload.pop("market_pulse_html", "") or "")
+
+        if not payload.get("available"):
+            reason = str(
+                payload.get("unavailable_reason")
+                or payload.get("error")
+                or "Live US market data feeds are temporarily unavailable."
+            )
+            return {
+                "tool_updates": tool_updates,
+                "reply": (
+                    f"<b>US Market Data Unavailable</b><br>{html.escape(reason)} "
+                    "Please try again in a moment."
+                ),
+                "analysis_html": "",
+                "market_pulse_html": "",
+                "last_analyzed_ticker": current_context_ticker,
+                "active_scope": "market",
+            }
+
+        citations = self._extract_citations("get_market_pulse", json.dumps(payload))
+        facts_text = self._build_market_pulse_llm_context(payload, focus)
+        asks_short = bool(_SHORTING_INTENT_RE.search(user_message or ""))
+
+        focus_guidance = {
+            "pulse": (
+                "Give a crisp 2-4 bullet daily US market update covering index direction, "
+                "regime posture, VIX/rates or volume highlights, and key sector/news drivers."
+            ),
+            "volume": (
+                "Focus directly on today's trading volume and participation using the SPY/QQQ/IWM "
+                "pace-adjusted RVOL, qualitative band, price direction context, and any session caveats."
+            ),
+            "sectors": (
+                "Focus directly on sector breadth (N/11 advancing), top leaders and laggards, "
+                "cyclical vs defensive rotation tilt, and the RSP vs SPY broad-vs-narrow spread."
+            ),
+            "posture": (
+                "Provide educational 4-pillar regime framing for the user's directional question. "
+                "NEVER issue imperative trade directives ('Yes, buy today', 'Short now'). "
+                "Include BOTH supporting and cautionary signals, explicitly distinguish short-term "
+                "tactical trading from long-term investing, and end with a brief non-advisory note."
+            ),
+        }.get(focus, "Give a concise 2-4 bullet market update grounded in the live metrics.")
+
+        if asks_short:
+            focus_guidance += (
+                " Explicitly explain asymmetric short-selling risk (unlimited theoretical downside "
+                "and sharp short-covering rallies/squeezes)."
+            )
+
+        synth_prompt = (
+            "[SYSTEM]\n"
+            "You are tickerTalk answering a general US stock market question. "
+            "A compact Market Pulse HTML card is already displayed above your message — do NOT output card markup "
+            "or repeat raw tables. Write 2-4 concise, tailored HTML bullets (<ul><li><b>...</b> ...</li></ul>) "
+            "grounded ONLY in the live market metrics below. Never invent numbers. "
+            "Always reflect the exact session state and timestamp/date.\n"
+            f"Guidance: {focus_guidance}\n"
+            f"[User]\n{user_message}\n"
+            f"[Live US Market Pulse Facts]\n{facts_text}\n"
+            "[Assistant]"
+        )
+
+        reply = ""
+        try:
+            raw_reply = self.llm.generate_raw(synth_prompt, model_key)
+            if isinstance(raw_reply, str):
+                reply = _TOOL_CALL_RE.sub("", _strip_thought_blocks(raw_reply)).strip()
+        except Exception as exc:
+            logger.warning("Market pulse LLM synthesis failed: %s", exc)
+            reply = ""
+
+        if not reply or is_transient_error_reply(reply):
+            reply = self._build_deterministic_market_pulse_reply(payload, focus, user_message)
+        else:
+            reply = self._compact_reply_text(reply, has_analysis_html=False)
+
+        reply = self._ensure_market_compliance_framing(reply, payload, focus, user_message)
+
+        attach_headlines = (
+            focus == "pulse" or self._looks_like_market_catalyst_query(user_message)
+        )
+        if attach_headlines and citations:
+            reply = self.formatter.append_citations_html(reply, citations[:3])
+
+        return {
+            "tool_updates": tool_updates,
+            "reply": reply,
+            "analysis_html": "",
+            "market_pulse_html": market_pulse_html,
+            "last_analyzed_ticker": current_context_ticker,
+            "active_scope": "market",
+        }
 
     def _is_clearly_out_of_scope(self, user_message: str, context_ticker: str = "") -> bool:
         """Return True for clearly unrelated everyday requests with no stock/company framing."""
@@ -2579,6 +3457,109 @@ class AgentService:
         if self._is_general_financial_concept_question(user_message):
             return ""
         return ticker
+
+    def _looks_like_tool_narration_stall(self, reply: str) -> bool:
+        """Return True when the LLM emits a dead-end 'fetching / please wait' narration without a tool call."""
+        text = (reply or "").strip()
+        if not text or len(text) > 240:
+            return False
+        # Real data answers containing formatted prices/percentages are not stalls.
+        if re.search(r"\$\d|\d+(?:\.\d+)?%", text):
+            return False
+        return bool(_TOOL_NARRATION_STALL_RE.search(text))
+
+    def _recover_from_narration_stall(
+        self,
+        *,
+        user_message: str,
+        current_context_ticker: str,
+        model_key: str,
+        tool_updates: List[str],
+        tool_context: List[str],
+        turn_state: Dict[str, Any],
+    ) -> tuple[str, str] | None:
+        """If the LLM keeps narrating instead of emitting <tool_call>, fetch snapshot data directly."""
+        candidate = ""
+        for token in re.findall(
+            r'(?<![A-Za-z0-9_^])(?:\^[A-Z0-9]{1,8}|[A-Z]{2,6}(?:\.[A-Z]{1,2})?)(?![A-Za-z0-9_])',
+            user_message or "",
+        ):
+            if (
+                token.lower() in _SKIP_WORDS
+                or token in _TICKER_NOISE
+                or token in _MARKET_NON_TICKER_ABBREVS
+            ):
+                continue
+            candidate = token
+            break
+        if not candidate:
+            candidate = current_context_ticker
+        if not candidate:
+            return None
+
+        resolved_ticker = candidate
+        try:
+            res_str, res_label = self.executor.execute("resolve_ticker", {"company_name": candidate})
+            tool_updates.append(res_label)
+            res_data = json.loads(res_str)
+            if isinstance(res_data, dict) and res_data.get("ticker"):
+                resolved_ticker = str(res_data["ticker"]).upper().strip()
+                turn_state["resolved_attempted"] = True
+                turn_state["resolved_ticker"] = resolved_ticker
+                turn_state["resolved_company_name"] = res_data.get("company_name") or resolved_ticker
+                turn_state["resolved_result_str"] = res_str
+        except Exception:
+            pass
+
+        try:
+            snap_str, snap_label = self.executor.execute("get_stock_snapshot", {"ticker": resolved_ticker})
+            tool_updates.append(snap_label)
+            snap_data = json.loads(snap_str)
+        except Exception:
+            return None
+
+        if not isinstance(snap_data, dict) or snap_data.get("error") or snap_data.get("price") is None:
+            return None
+
+        turn_state["snapshot_attempted"] = True
+        turn_state["snapshot_data"] = snap_data
+        turn_state["snapshot_result_str"] = snap_str
+
+        synth_prompt = (
+            f"[SYSTEM]\nAnswer the user's question concisely in HTML (<b>, <br>, <ul><li>) "
+            f"using ONLY this live stock snapshot. Do not emit <tool_call> or say 'Please wait'.\n\n"
+            f"[User]\n{user_message}\n\n"
+            f"[Tool Result: get_stock_snapshot]\n{snap_str}\n\n"
+            f"[Assistant]"
+        )
+        try:
+            synthesized = _strip_thought_blocks(self.llm.generate_raw(synth_prompt, model_key))
+            synthesized = _TOOL_CALL_RE.sub("", synthesized).strip()
+            if (
+                synthesized
+                and not is_transient_error_reply(synthesized)
+                and not self._looks_like_tool_narration_stall(synthesized)
+            ):
+                return synthesized, resolved_ticker
+        except Exception:
+            pass
+
+        name = html.escape(str(snap_data.get("company_name") or resolved_ticker))
+        price = snap_data.get("price")
+        currency = html.escape(str(snap_data.get("currency") or "USD"))
+        lines = [f"<b>{name} ({html.escape(resolved_ticker)})</b> is trading at <b>${float(price):,.2f}</b> {currency}."]
+        details = []
+        if snap_data.get("52w_low") is not None and snap_data.get("52w_high") is not None:
+            details.append(f"52-week range: ${float(snap_data['52w_low']):,.2f} – ${float(snap_data['52w_high']):,.2f}")
+        if snap_data.get("trailing_pe") is not None:
+            details.append(f"Trailing P/E: {float(snap_data['trailing_pe']):.2f}")
+        if snap_data.get("market_cap") is not None:
+            mc = float(snap_data["market_cap"])
+            mc_str = f"${mc / 1e12:.2f}T" if mc >= 1e12 else (f"${mc / 1e9:.2f}B" if mc >= 1e9 else f"${mc / 1e6:.1f}M")
+            details.append(f"Market cap: {mc_str}")
+        if details:
+            lines.append("<ul>" + "".join(f"<li>{d}</li>" for d in details) + "</ul>")
+        return "<br>".join(lines), resolved_ticker
 
     def _looks_like_search_punt(self, reply: str) -> bool:
         """Return True when the LLM asks permission to search or punts due to missing info."""

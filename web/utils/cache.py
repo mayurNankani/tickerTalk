@@ -54,3 +54,5 @@ history_cache = TTLCache(default_ttl=180)   # 3 min — price history (chart)
 analysis_cache = TTLCache(default_ttl=600)  # 10 min — formatted analysis HTML + news articles
 ohlcv_cache = TTLCache(default_ttl=900)     # 15 min — daily OHLCV candles for technical engine
 benchmark_cache = TTLCache(default_ttl=1800)  # 30 min — SPY / sector ETF / ^VIX daily candles
+market_pulse_cache = TTLCache(default_ttl=90)  # 90s — US broad-market pulse snapshot
+market_news_cache = TTLCache(default_ttl=420)  # 7 min — general US market headlines

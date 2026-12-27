@@ -31,6 +31,7 @@ class ToolExecutor:
             "get_news": self._get_news,
             "get_price_history": self._get_price_history,
             "get_earnings": self._get_earnings,
+            "get_market_pulse": self._get_market_pulse,
             "web_search": self._web_search,
         }
         handler = handlers.get(tool_name)
@@ -337,6 +338,38 @@ class ToolExecutor:
             return json.dumps(result), label
         except Exception as e:
             return json.dumps({"error": str(e)}), label
+
+    def _get_market_pulse(self, args: Dict) -> Tuple[str, str]:
+        raw_focus = str(args.get("focus") or "pulse").strip().lower()
+        focus = raw_focus if raw_focus in ("pulse", "volume", "posture", "sectors") else "pulse"
+        label_map = {
+            "pulse": "🌐 Fetching US market pulse...",
+            "volume": "📊 Checking US market ETF volume & participation...",
+            "posture": "🧭 Assessing 4-pillar US market regime posture...",
+            "sectors": "🗂️ Analyzing US sector breadth & rotation...",
+        }
+        label = label_map[focus]
+        try:
+            report = self.stock_service.get_market_pulse()
+            payload = (
+                report.to_dict()
+                if hasattr(report, "to_dict")
+                else (dict(report) if isinstance(report, dict) else {"available": False})
+            )
+
+            market_pulse_html = ""
+            fmt_fn = getattr(self.formatter, "format_market_pulse_html", None)
+            if callable(fmt_fn) and payload.get("available"):
+                try:
+                    market_pulse_html = fmt_fn(report) or ""
+                except Exception as fmt_err:
+                    print(f"[Agent] FormattingService.format_market_pulse_html error: {fmt_err}")
+
+            payload["focus"] = focus
+            payload["market_pulse_html"] = market_pulse_html
+            return json.dumps(payload), label
+        except Exception as e:
+            return json.dumps({"available": False, "error": str(e), "focus": focus}), label
 
     def _web_search(self, args: Dict) -> Tuple[str, str]:
         query = args.get("query", "")

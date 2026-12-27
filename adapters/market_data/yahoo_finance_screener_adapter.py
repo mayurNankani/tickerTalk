@@ -270,7 +270,7 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
 
                     price = _first_available('last_price', 'lastPrice', 'regularMarketPrice')
                     prev_close = _first_available('previous_close', 'previousClose', 'regularMarketPreviousClose')
-                    volume = _first_available('last_volume', 'lastVolume', 'volume', 'three_month_average_volume', 'threeMonthAverageVolume')
+                    volume = self._to_float(_first_available('last_volume', 'lastVolume', 'volume'))
                     market_cap = _first_available('market_cap', 'marketCap')
                     week_52_high = _first_available('year_high', 'yearHigh', 'fifty_two_week_high', 'fiftyTwoWeekHigh')
                     week_52_low = _first_available('year_low', 'yearLow', 'fifty_two_week_low', 'fiftyTwoWeekLow')
@@ -379,7 +379,7 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
 
                     price = _first_available('last_price', 'lastPrice', 'regularMarketPrice')
                     prev_close = _first_available('previous_close', 'previousClose', 'regularMarketPreviousClose')
-                    volume = _first_available('last_volume', 'lastVolume', 'volume', 'three_month_average_volume', 'threeMonthAverageVolume')
+                    volume = self._to_float(_first_available('last_volume', 'lastVolume', 'volume'))
                     market_cap = _first_available('market_cap', 'marketCap')
                     week_52_high = _first_available('year_high', 'yearHigh', 'fifty_two_week_high', 'fiftyTwoWeekHigh')
                     week_52_low = _first_available('year_low', 'yearLow', 'fifty_two_week_low', 'fiftyTwoWeekLow')
