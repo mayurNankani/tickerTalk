@@ -133,3 +133,124 @@ class TestFindTicker:
         result = svc.find_ticker("nvidia")
         assert result is not None
         assert result.symbol == "NVDA"
+
+
+class TestCompanyDescriptionPropagation:
+    def _make_repo(self):
+        repo = MagicMock()
+        repo.market_data = MagicMock()
+        repo.news_adapter = MagicMock()
+        repo.company_lookup = MagicMock()
+        repo.get_news.return_value = {"news": []}
+        repo.get_price_history.return_value = {
+            "dates": ["2026-01-01", "2026-01-30"],
+            "prices": [180.0, 195.0],
+        }
+        repo.get_ownership_breakdown.return_value = {}
+        repo.get_insider_transactions.return_value = []
+        repo.get_dividend_history.return_value = []
+        repo.get_peer_comparison.return_value = []
+        return repo
+
+    def test_fundamental_extract_metrics_includes_profile_fields(self):
+        from src.tools.fundamental_analysis import FundamentalAnalysis
+
+        tool = FundamentalAnalysis()
+        info = {
+            "marketCap": 3_000_000_000_000,
+            "trailingPE": 30.5,
+            "longBusinessSummary": "Apple Inc. designs, manufactures, and markets smartphones and computers.",
+            "sector": "Technology",
+            "industry": "Consumer Electronics",
+        }
+        metrics = tool._extract_metrics(info)
+
+        assert metrics["business_summary"] == info["longBusinessSummary"]
+        assert metrics["sector"] == "Technology"
+        assert metrics["industry"] == "Consumer Electronics"
+
+        fallback_metrics = tool._extract_metrics(
+            {"description": "Tracks the S&P 500 index.", "sector": None, "industry": None}
+        )
+        assert fallback_metrics["business_summary"] == "Tracks the S&P 500 index."
+        assert fallback_metrics["sector"] is None
+        assert fallback_metrics["industry"] is None
+
+    def test_get_analysis_propagates_company_profile_to_card_html(self):
+        from services.formatting_service import FormattingService
+
+        repo = self._make_repo()
+        svc = _make_service(repo)
+
+        company_profile = {
+            "business_summary": (
+                "Apple Inc. designs, manufactures, and markets smartphones, personal computers, "
+                "tablets, wearables, and accessories worldwide. It also sells related services."
+            ),
+            "industry": "Consumer Electronics",
+            "sector": "Technology",
+        }
+        svc.use_case.run.return_value = {
+            "quote": _make_good_quote("AAPL", price=210.25),
+            "company_profile": company_profile,
+            "legacy_components": {
+                "fundamental": {"summary": "strong margins", "confidence": 80},
+                "technical": {"summary": "uptrend", "confidence": 75},
+                "sentiment": {"summary": "positive headlines", "confidence": 70},
+                "short_term": {"label": "BUY", "summary": "Technical: uptrend"},
+                "medium_term": {"label": "BUY", "summary": "Fundamentals: strong margins"},
+                "long_term": {"label": "STRONG BUY", "summary": "Fundamentals: durable moat"},
+            },
+            "recommendation_report": None,
+            "ownership": {},
+            "insiders": [],
+            "dividends": [],
+            "peers": [],
+        }
+
+        analysis = svc.get_analysis("AAPL", "Apple Inc.")
+
+        expected_desc = (
+            "Apple Inc. designs, manufactures, and markets smartphones, personal computers, "
+            "tablets, wearables, and accessories worldwide."
+        )
+        assert analysis.company_description == expected_desc
+        assert analysis.recommendations["company_profile"] == company_profile
+
+        rendered = FormattingService().format_analysis_html(analysis)
+        assert "<div class='analysis-block stock-card' data-ticker='AAPL'>" in rendered
+        assert f"<p class='stock-company-desc' title='{expected_desc}'>{expected_desc}</p>" in rendered
+        assert (
+            rendered.index("<div class='stock-card-header'>")
+            < rendered.index("<p class='stock-company-desc'")
+            < rendered.index("<div class=\"perf-bar")
+            < rendered.index("<div class='rec-section-wrap'")
+        )
+
+    def test_get_analysis_handles_missing_company_profile_gracefully(self):
+        from services.formatting_service import FormattingService
+
+        repo = self._make_repo()
+        svc = _make_service(repo)
+
+        svc.use_case.run.return_value = {
+            "quote": _make_good_quote("^GSPC", price=5500.0),
+            "legacy_components": {
+                "fundamental": {},
+                "technical": {"summary": "neutral", "confidence": 50},
+                "sentiment": {},
+                "short_term": {"label": "HOLD", "summary": "Technical: neutral"},
+                "medium_term": {"label": "HOLD", "summary": "Technical: neutral"},
+                "long_term": {"label": "HOLD", "summary": "Technical: neutral"},
+            },
+            "recommendation_report": None,
+        }
+
+        analysis = svc.get_analysis("^GSPC", "S&P 500")
+
+        assert analysis.company_description == ""
+        assert analysis.recommendations["company_profile"] == {}
+
+        rendered = FormattingService().format_analysis_html(analysis)
+        assert "<div class='analysis-block stock-card' data-ticker='^GSPC'>" in rendered
+        assert "<p class='stock-company-desc'" not in rendered

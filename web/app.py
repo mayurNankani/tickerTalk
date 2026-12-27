@@ -58,6 +58,14 @@ def create_app(config_object=None):
     
     # Initialize service layer
     llm_service = LLMService(config_object)
+    if not _is_reloader_parent(config_object) and hasattr(llm_service, "discover_models"):
+        discovered = llm_service.discover_models()
+        if isinstance(discovered, dict):
+            model_count = len(discovered.get("models") or [])
+            print(
+                f"[INFO] LLM models ready ({discovered.get('source', 'fallback')}): "
+                f"{model_count} model(s), default={discovered.get('default_model')}"
+            )
     formatting_service = FormattingService()
     stock_service = StockAnalysisService(repository=repository)
     tool_executor = ToolExecutor(repository=repository, stock_service=stock_service, formatting_service=formatting_service)
@@ -69,7 +77,7 @@ def create_app(config_object=None):
 
     # Initialize and register blueprints
     stock_bp = init_stock_routes(agent_service)
-    api_bp = init_api_routes(stock_service)
+    api_bp = init_api_routes(stock_service, llm_service=llm_service)
     paper_trading_bp = init_paper_trading_routes()
     
     app.register_blueprint(stock_bp)

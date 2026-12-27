@@ -147,6 +147,7 @@ class StockAnalysis:
     insiders: list = None
     dividends: list = None
     peers: list = None
+    company_description: str = ""
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary"""
@@ -160,5 +161,6 @@ class StockAnalysis:
             'ownership': self.ownership,
             'insiders': self.insiders,
             'dividends': self.dividends,
-            'peers': self.peers
+            'peers': self.peers,
+            'company_description': self.company_description
         }

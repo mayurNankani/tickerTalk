@@ -297,6 +297,9 @@
                                 </div>
                             </div>`
                         );
+                        if (typeof window.initAnalysisCards === 'function') {
+                            window.initAnalysisCards(elements.chatOutput);
+                        }
                     }
 
                     // Render the conversational reply — skip if the analysis card already is the response
@@ -458,9 +461,273 @@
         }
 
         // ===================================================================
-        // Chart handling — global functions called via onclick attributes
+        // Chart handling & Analysis Card Interactivity
         // ===================================================================
-        const chartInstances = new Map();
+        const chartInstances = window.chartInstances || new Map();
+        window.chartInstances = chartInstances;
+
+        const PERIOD_LABELS = {
+            '1d': '1D',
+            '5d': '5D',
+            '1mo': '1M',
+            '3mo': '3M',
+            '6mo': '6M',
+            '1y': '1Y'
+        };
+
+        function updateChartDelta(chartId, prices, period) {
+            const numericPrices = (Array.isArray(prices) ? prices : [])
+                .map(p => Number(p))
+                .filter(p => Number.isFinite(p));
+            if (numericPrices.length < 2) return;
+
+            const first = numericPrices[0];
+            const last = numericPrices[numericPrices.length - 1];
+            const diff = last - first;
+            const pct = first !== 0 ? (diff / first) * 100 : 0;
+            const isPositive = diff >= 0;
+            const sign = isPositive ? '+' : '-';
+            const absDiff = Math.abs(diff);
+            const absPct = Math.abs(pct);
+            const color = isPositive ? '#10b981' : '#ef4444';
+            const periodLabel = PERIOD_LABELS[String(period || '').toLowerCase()] || String(period || '1M').toUpperCase();
+
+            const deltaEl = document.getElementById('delta_' + chartId);
+            if (!deltaEl) return;
+
+            const periodEl = deltaEl.querySelector('.chart-delta-period');
+            if (periodEl) {
+                periodEl.textContent = `${periodLabel}:`;
+            }
+            const valueEl = deltaEl.querySelector('.chart-delta-value');
+            if (valueEl) {
+                valueEl.textContent = `${sign}${absPct.toFixed(2)}% (${sign}$${absDiff.toFixed(2)})`;
+                valueEl.style.color = color;
+            }
+            const perfBar = deltaEl.closest ? deltaEl.closest('.perf-bar') : null;
+            if (perfBar && perfBar.classList) {
+                perfBar.classList.toggle('positive', isPositive);
+                perfBar.classList.toggle('negative', !isPositive);
+            }
+        }
+
+        function readInitialChartData(chartDiv) {
+            if (!chartDiv) return null;
+            let raw = typeof chartDiv.getAttribute === 'function'
+                ? (chartDiv.getAttribute('data-initial-chart') || '').trim()
+                : '';
+            if (!raw && typeof chartDiv.querySelector === 'function') {
+                const scriptEl = chartDiv.querySelector('script.chart-initial-data');
+                raw = scriptEl ? (scriptEl.textContent || '').trim() : '';
+            }
+            if (!raw) return null;
+            try {
+                const parsed = JSON.parse(raw);
+                if (!parsed || !Array.isArray(parsed.dates) || !Array.isArray(parsed.prices)) {
+                    return null;
+                }
+                const len = Math.min(parsed.dates.length, parsed.prices.length);
+                if (len === 0) return null;
+                const safeDates = [];
+                const safePrices = [];
+                for (let i = 0; i < len; i++) {
+                    const d = parsed.dates[i];
+                    const p = Number(parsed.prices[i]);
+                    if (!Number.isFinite(p)) continue;
+                    safeDates.push(d == null ? '' : String(d));
+                    safePrices.push(p);
+                }
+                if (safeDates.length === 0) return null;
+                return {
+                    period: parsed.period || chartDiv.getAttribute('data-default-period') || '1mo',
+                    dates: safeDates,
+                    prices: safePrices
+                };
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function mountChartContainer(chartDiv) {
+            if (!chartDiv || !chartDiv.id) return;
+            const chartId = chartDiv.id;
+            if (chartInstances.has(chartId)) return;
+
+            const initial = readInitialChartData(chartDiv);
+            if (initial) {
+                renderChart(chartId, initial.dates, initial.prices, initial.period || '1mo', 0);
+                return;
+            }
+
+            const ticker = chartDiv.getAttribute('data-ticker');
+            const defaultPeriod = chartDiv.getAttribute('data-default-period') || '1mo';
+            if (!ticker) return;
+
+            const scope = (chartDiv.closest && (chartDiv.closest('.chart-section') || chartDiv.closest('.stock-card'))) || chartDiv;
+            const activeBtn = scope.querySelector(`.period-btn.active[data-chart-id="${chartId}"]`)
+                || scope.querySelector(`.period-btn[data-chart-id="${chartId}"][data-period="${defaultPeriod}"]`)
+                || chartDiv.querySelector('.period-btn.active')
+                || chartDiv.querySelector(`.period-btn[data-period="${defaultPeriod}"]`);
+            loadChartData(chartId, ticker, defaultPeriod, activeBtn);
+        }
+
+        window.initAnalysisCards = function(rootEl = document) {
+            const root = rootEl || document;
+            const cards = [];
+            if (root && typeof root.matches === 'function' && root.matches('.analysis-block.stock-card')) {
+                cards.push(root);
+            }
+            if (root && typeof root.querySelectorAll === 'function') {
+                root.querySelectorAll('.analysis-block.stock-card').forEach(card => {
+                    if (!cards.includes(card)) cards.push(card);
+                });
+            }
+
+            cards.forEach(card => {
+                if (!card || (card.dataset && card.dataset.cardInit === '1')) return;
+                if (card.dataset) card.dataset.cardInit = '1';
+
+                // Eager chart mount for auto-init chart containers
+                if (typeof card.querySelectorAll === 'function') {
+                    card.querySelectorAll('.chart-container[data-auto-init="true"]').forEach(chartDiv => {
+                        mountChartContainer(chartDiv);
+                    });
+                }
+
+                // Delegated click handler scoped to this card
+                card.addEventListener('click', (e) => {
+                    const target = e && e.target;
+                    if (!target || typeof target.closest !== 'function') return;
+
+                    // 1. Horizon or detail tab click (toggle-to-collapse)
+                    const tabBtn = target.closest('[role="tab"][data-tab-target]');
+                    if (tabBtn && card.contains(tabBtn)) {
+                        const tabGroupEl = tabBtn.closest('[data-tab-group]');
+                        const groupName = tabGroupEl ? tabGroupEl.getAttribute('data-tab-group') : null;
+                        const targetId = tabBtn.getAttribute('data-tab-target');
+                        const panelGroupEl = groupName ? card.querySelector(`[data-panel-group="${groupName}"]`) : null;
+                        const isSelected = tabBtn.getAttribute('aria-selected') === 'true';
+
+                        const siblingTabs = tabGroupEl ? Array.from(tabGroupEl.querySelectorAll('[role="tab"]')) : [];
+                        const siblingPanels = panelGroupEl ? Array.from(panelGroupEl.querySelectorAll('[role="tabpanel"]')) : [];
+
+                        siblingTabs.forEach(tab => {
+                            tab.setAttribute('aria-selected', 'false');
+                            tab.classList.remove('active');
+                        });
+                        siblingPanels.forEach(panel => {
+                            panel.hidden = true;
+                        });
+
+                        if (!isSelected) {
+                            tabBtn.setAttribute('aria-selected', 'true');
+                            tabBtn.classList.add('active');
+                            const targetPanel = siblingPanels.find(p => p.id === targetId)
+                                || (targetId ? document.getElementById(targetId) : null);
+                            if (targetPanel) {
+                                targetPanel.hidden = false;
+                            }
+                        }
+                        return;
+                    }
+
+                    // 2. Period button click
+                    const periodBtn = target.closest('.period-btn[data-period][data-chart-id]');
+                    if (periodBtn && card.contains(periodBtn)) {
+                        if (typeof periodBtn.hasAttribute === 'function' && periodBtn.hasAttribute('onclick')) return;
+                        const chartId = periodBtn.getAttribute('data-chart-id');
+                        const ticker = periodBtn.getAttribute('data-ticker') || card.getAttribute('data-ticker');
+                        const period = periodBtn.getAttribute('data-period');
+                        if (chartId && ticker && period) {
+                            loadChartData(chartId, ticker, period, periodBtn);
+                        }
+                        return;
+                    }
+
+                    // 3. Chart show/hide toggle click
+                    const toggleBtn = target.closest('[data-action="toggle-chart"]');
+                    if (toggleBtn && card.contains(toggleBtn)) {
+                        if (typeof toggleBtn.hasAttribute === 'function' && toggleBtn.hasAttribute('onclick')) return;
+                        window.toggleChart(toggleBtn);
+                        return;
+                    }
+
+                    // 4. Expand/collapse company description ("More" / "Less")
+                    const descBtn = target.closest('[data-action="toggle-company-desc"]');
+                    if (descBtn && card.contains(descBtn)) {
+                        const wrap = descBtn.closest('.stock-company-desc-wrap');
+                        if (wrap && wrap.classList) {
+                            const willExpand = !wrap.classList.contains('expanded');
+                            wrap.classList.toggle('expanded', willExpand);
+                            const shortEl = wrap.querySelector('.stock-company-desc:not(.stock-company-desc-full)');
+                            const fullEl = wrap.querySelector('.stock-company-desc-full');
+                            if (shortEl) shortEl.hidden = willExpand;
+                            if (fullEl) fullEl.hidden = !willExpand;
+                            descBtn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
+                            descBtn.textContent = willExpand ? 'Less' : 'More';
+                        }
+                        return;
+                    }
+
+                    // 5. Asterisk disclaimer popover toggle
+                    const discBtn = target.closest('[data-action="toggle-disclaimer"]');
+                    if (discBtn && card.contains(discBtn)) {
+                        const wrap = discBtn.closest('.horizon-disclaimer-wrap');
+                        if (wrap && wrap.classList) {
+                            const willOpen = !wrap.classList.contains('open');
+                            wrap.classList.toggle('open', willOpen);
+                            discBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+                        }
+                        return;
+                    }
+
+                    // Clicking elsewhere inside the card closes any pinned disclaimer popover
+                    if (typeof card.querySelectorAll === 'function') {
+                        card.querySelectorAll('.horizon-disclaimer-wrap.open').forEach(wrap => {
+                            wrap.classList.remove('open');
+                            const trigger = wrap.querySelector('[data-action="toggle-disclaimer"]');
+                            if (trigger) trigger.setAttribute('aria-expanded', 'false');
+                        });
+                    }
+                });
+
+                // Delegated keyboard navigation for tablists within this card
+                card.addEventListener('keydown', (e) => {
+                    const target = e && e.target;
+                    if (!target || typeof target.closest !== 'function') return;
+
+                    const tablist = target.closest('[role="tablist"]');
+                    if (!tablist || !card.contains(tablist)) return;
+
+                    const currentTab = target.closest('[role="tab"]');
+                    if (!currentTab || !tablist.contains(currentTab)) return;
+
+                    const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+                    if (!tabs.length) return;
+
+                    const idx = tabs.indexOf(currentTab);
+                    if (idx === -1) return;
+
+                    let nextIdx = -1;
+                    if (e.key === 'ArrowRight') {
+                        nextIdx = (idx + 1) % tabs.length;
+                    } else if (e.key === 'ArrowLeft') {
+                        nextIdx = (idx - 1 + tabs.length) % tabs.length;
+                    } else if (e.key === 'Home') {
+                        nextIdx = 0;
+                    } else if (e.key === 'End') {
+                        nextIdx = tabs.length - 1;
+                    } else {
+                        return;
+                    }
+
+                    e.preventDefault();
+                    if (tabs[nextIdx] && typeof tabs[nextIdx].focus === 'function') {
+                        tabs[nextIdx].focus();
+                    }
+                });
+            });
+        };
 
         window.toggleChart = async function(btn) {
             const chartId = btn.getAttribute('data-chart-id');
@@ -470,18 +737,34 @@
 
             if (!chartDiv) return;
 
-            const isHidden = chartDiv.style.display === 'none' || chartDiv.style.display === '';
+            const splitWrap = (chartDiv.closest && chartDiv.closest('.analysis-main-split')) || null;
+            const isHidden = Boolean(chartDiv.hidden) || chartDiv.style.display === 'none';
             if (isHidden) {
+                chartDiv.hidden = false;
                 chartDiv.style.display = 'block';
-                if (btnText) btnText.textContent = 'Hide Chart ▲';
+                if (splitWrap && splitWrap.classList) splitWrap.classList.remove('chart-collapsed');
+                btn.setAttribute('aria-expanded', 'true');
+                if (btnText) btnText.textContent = 'Hide ▴';
                 if (!chartInstances.has(chartId)) {
-                    const defaultBtn = chartDiv.querySelector('.period-btn.active') || chartDiv.querySelector('.period-btn[data-period="1mo"]');
-                    const period = defaultBtn ? defaultBtn.getAttribute('data-period') : '1mo';
-                    await loadChartData(chartId, ticker, period, defaultBtn);
+                    const initial = readInitialChartData(chartDiv);
+                    if (initial) {
+                        renderChart(chartId, initial.dates, initial.prices, initial.period || '1mo', 0);
+                    } else {
+                        const scope = (chartDiv.closest && (chartDiv.closest('.chart-section') || chartDiv.closest('.stock-card'))) || chartDiv;
+                        const defaultBtn = scope.querySelector(`.period-btn.active[data-chart-id="${chartId}"]`)
+                            || scope.querySelector(`.period-btn[data-chart-id="${chartId}"][data-period="1mo"]`)
+                            || chartDiv.querySelector('.period-btn.active')
+                            || chartDiv.querySelector('.period-btn[data-period="1mo"]');
+                        const period = (defaultBtn && defaultBtn.getAttribute('data-period')) || chartDiv.getAttribute('data-default-period') || '1mo';
+                        await loadChartData(chartId, ticker, period, defaultBtn);
+                    }
                 }
             } else {
+                chartDiv.hidden = true;
                 chartDiv.style.display = 'none';
-                if (btnText) btnText.textContent = 'Chart';
+                if (splitWrap && splitWrap.classList) splitWrap.classList.add('chart-collapsed');
+                btn.setAttribute('aria-expanded', 'false');
+                if (btnText) btnText.textContent = 'Show Chart ▾';
             }
         };
 
@@ -496,7 +779,7 @@
             try {
                 const loading = document.getElementById('loading_' + chartId);
                 const canvas = document.getElementById('canvas_' + chartId);
-                if (loading) loading.style.display = 'block';
+                if (loading) loading.style.display = 'flex';
                 if (canvas) canvas.style.display = 'none';
 
                 const resp = await fetch(`/api/price-history?ticker=${encodeURIComponent(ticker)}&period=${encodeURIComponent(period)}`);
@@ -507,15 +790,25 @@
                     const safeDates = data.dates.map(d => (d == null ? '' : String(d)));
                     const safePrices = data.prices.map(p => (p == null ? null : Number(p)));
                     renderChart(chartId, safeDates, safePrices, period, 0);
+                    updateChartDelta(chartId, safePrices, period);
 
-                    // update active button styles
-                    const parent = document.getElementById(chartId);
-                    if (parent) {
-                        parent.querySelectorAll('.period-btn').forEach(btn => {
-                            btn.classList.remove('active');
+                    // update active button styles (header bar or legacy container)
+                    const containerEl = document.getElementById(chartId);
+                    const scopeEl = (triggeringBtn && triggeringBtn.closest && (triggeringBtn.closest('.chart-section') || triggeringBtn.closest('.stock-card')))
+                        || (containerEl && containerEl.closest && (containerEl.closest('.chart-section') || containerEl.closest('.stock-card')))
+                        || containerEl;
+                    if (scopeEl && typeof scopeEl.querySelectorAll === 'function') {
+                        scopeEl.querySelectorAll('.period-btn').forEach(btn => {
+                            const btnChartId = btn.getAttribute('data-chart-id');
+                            if (!btnChartId || btnChartId === chartId) {
+                                btn.classList.remove('active');
+                            }
                         });
                         if (triggeringBtn) {
                             triggeringBtn.classList.add('active');
+                        } else {
+                            const matching = scopeEl.querySelector(`.period-btn[data-period="${period}"]`);
+                            if (matching) matching.classList.add('active');
                         }
                     }
                 }
@@ -542,23 +835,22 @@
                     chartInstances.delete(chartId);
                 }
 
-                // Enforce fixed pixel height on the canvas and its container to avoid
-                // Chart.js responsive growth when re-rendering repeatedly.
+                // Enforce fixed height to prevent Chart.js responsive growth loops
                 const container = document.getElementById(chartId);
                 if (container) {
-                    container.style.height = '270px'; // includes some padding for controls
+                    container.style.height = '316px';
                 }
 
-                // Ensure the canvas has a fixed drawing height and a sensible width.
-                canvasEl.style.height = '250px';
-                canvasEl.style.maxHeight = '250px';
-                // compute width robustly (fall back to container bounding rect)
+                canvasEl.style.height = '300px';
+                canvasEl.style.maxHeight = '300px';
                 let measured = 0;
                 try {
-                    measured = canvasEl.clientWidth || (container && container.getBoundingClientRect && Math.floor(container.getBoundingClientRect().width)) || 0;
-                    // If measured width is tiny (element hidden), retry a few times after showing
+                    measured = canvasEl.clientWidth
+                        || (container && container.clientWidth ? container.clientWidth - 20 : 0)
+                        || (container && container.getBoundingClientRect && Math.floor(container.getBoundingClientRect().width) - 20)
+                        || 0;
+                    // If measured width is tiny (element hidden or laying out), retry briefly
                     if (measured < 200 && attempt < 3) {
-                        // schedule a short retry to allow layout to settle
                         return setTimeout(() => renderChart(chartId, dates, prices, period, attempt + 1), 60);
                     }
                     if (measured < 200) measured = 600;
@@ -566,13 +858,14 @@
                 } catch (e) {
                     canvasEl.width = 600;
                 }
-                canvasEl.height = 250;
+                canvasEl.height = 300;
 
                 const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
                 const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
                 const tickColor = isDark ? '#64748b' : '#94a3b8';
 
-                const color = prices[prices.length - 1] >= prices[0] ? '#10b981' : '#ef4444';
+                const validPrices = prices.filter(p => typeof p === 'number' && Number.isFinite(p));
+                const color = (validPrices.length >= 2 && validPrices[validPrices.length - 1] < validPrices[0]) ? '#ef4444' : '#10b981';
 
                 const newChart = new Chart(ctx, {
                     type: 'line',
@@ -604,12 +897,28 @@
                                 borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
                                 borderWidth: 1,
                                 callbacks: {
-                                    // Safely format the tooltip title (x-axis label)
+                                    // Format hover tooltip title with human-readable full date (+ time on intraday)
                                     title: (items) => {
                                         try {
                                             if (!items || !items.length) return '';
                                             const label = items[0].label;
-                                            return (label == null) ? '' : String(label);
+                                            if (label == null) return '';
+                                            const raw = String(label).trim();
+                                            const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                                            const parts = raw.split(' ');
+                                            const m = parts[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                            if (m) {
+                                                const monthIdx = parseInt(m[2], 10) - 1;
+                                                const day = parseInt(m[3], 10);
+                                                if (monthIdx >= 0 && monthIdx < 12) {
+                                                    const dateStr = `${months[monthIdx]} ${day}, ${m[1]}`;
+                                                    if (parts.length > 1 && parts[1]) {
+                                                        return `${dateStr} · ${parts[1]}`;
+                                                    }
+                                                    return dateStr;
+                                                }
+                                            }
+                                            return raw;
                                         } catch (e) { return ''; }
                                     },
                                     label: (context) => {
@@ -632,18 +941,103 @@
                             },
                             x: {
                                 grid: { color: gridColor },
+                                afterBuildTicks: function(axis) {
+                                    const total = Array.isArray(dates) ? dates.length : 0;
+                                    if (total === 0) return;
+                                    const pickEvenly = (indices, target) => {
+                                        if (indices.length <= target) return indices;
+                                        const out = [];
+                                        const lastPos = indices.length - 1;
+                                        for (let i = 0; i < target; i++) {
+                                            const pos = Math.round((i * lastPos) / (target - 1));
+                                            const val = indices[pos];
+                                            if (out[out.length - 1] !== val) out.push(val);
+                                        }
+                                        return out;
+                                    };
+
+                                    let chosen = [];
+                                    if (period === '5d') {
+                                        // First bar of each distinct calendar day
+                                        const seenDays = new Set();
+                                        for (let i = 0; i < total; i++) {
+                                            const dayKey = String(dates[i] || '').trim().split(' ')[0];
+                                            if (dayKey && !seenDays.has(dayKey)) {
+                                                seenDays.add(dayKey);
+                                                chosen.push(i);
+                                            }
+                                        }
+                                        chosen = pickEvenly(chosen, 5);
+                                    } else if (period === '6mo' || period === '1y') {
+                                        // Collect first trading bar of each distinct YYYY-MM month with bar counts
+                                        const monthEntries = [];
+                                        for (let i = 0; i < total; i++) {
+                                            const m = String(dates[i] || '').trim().match(/^(\d{4}-\d{2})/);
+                                            const monthKey = m ? m[1] : String(dates[i] || '');
+                                            if (!monthKey) continue;
+                                            const last = monthEntries[monthEntries.length - 1];
+                                            if (!last || last.key !== monthKey) {
+                                                monthEntries.push({ key: monthKey, index: i, count: 1 });
+                                            } else {
+                                                last.count += 1;
+                                            }
+                                        }
+                                        // Drop tiny partial-month stub at the far left (e.g. 3 days of Dec '25)
+                                        // so the first gap isn't cramped next to the next month
+                                        let usable = monthEntries;
+                                        if (usable.length > 6 && usable[0].count < 10) {
+                                            usable = usable.slice(1);
+                                        }
+                                        // Constant month stride: every 1 month on 6M, every 2 months on 1Y
+                                        const stride = period === '1y' ? 2 : 1;
+                                        if (stride === 1) {
+                                            chosen = usable.map(e => e.index);
+                                        } else {
+                                            // Anchor on the latest month and step backward by exact stride
+                                            const picked = [];
+                                            for (let idx = usable.length - 1; idx >= 0; idx -= stride) {
+                                                picked.push(usable[idx].index);
+                                            }
+                                            chosen = picked.reverse();
+                                        }
+                                    } else {
+                                        // 1d, 1mo, 3mo: evenly spaced indices across the series
+                                        const allIdx = Array.from({ length: total }, (_, i) => i);
+                                        chosen = pickEvenly(allIdx, 6);
+                                    }
+
+                                    if (chosen.length > 0) {
+                                        axis.ticks = chosen.map(v => ({ value: v }));
+                                    }
+                                },
                                 ticks: {
                                     color: tickColor,
-                                    maxRotation: 45,
-                                    minRotation: 45,
-                                    maxTicksLimit: period === '1d' ? 10 : (period === '5d' ? 5 : 8),
-                                    // Strip time portion from x-axis labels (show date only)
+                                    maxRotation: 0,
+                                    minRotation: 0,
+                                    autoSkip: false,
+                                    // 3-tier axis grammar: HH:MM (1d), Mon D (5d/1mo/3mo), Mon 'YY (6mo/1y)
                                     callback: function(value) {
-                                        // value is the tick value (string label)
-                                        if (typeof value === 'string' && value.indexOf(' ') !== -1) {
-                                            return value.split(' ')[0];
+                                        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                                        const raw = (typeof this.getLabelForValue === 'function')
+                                            ? this.getLabelForValue(value)
+                                            : value;
+                                        if (typeof raw !== 'string') return raw;
+                                        const parts = raw.trim().split(' ');
+                                        if (period === '1d' && parts.length > 1) {
+                                            return parts[1];
                                         }
-                                        return value;
+                                        const m = parts[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
+                                        if (m) {
+                                            const monthIdx = parseInt(m[2], 10) - 1;
+                                            const day = parseInt(m[3], 10);
+                                            if (monthIdx >= 0 && monthIdx < 12) {
+                                                if (period === '6mo' || period === '1y') {
+                                                    return `${months[monthIdx]} '${m[1].slice(-2)}`;
+                                                }
+                                                return `${months[monthIdx]} ${day}`;
+                                            }
+                                        }
+                                        return parts[0];
                                     }
                                 }
                             }
@@ -673,27 +1067,45 @@
     const POLL_INTERVAL_MS = 30000;
     const els = Object.fromEntries([
         'paperMode', 'paperAutomation', 'paperEntryStatus', 'paperVwapOverride', 'paperError', 'paperLoading', 'paperContent',
-        'paperCash', 'paperEquity', 'paperRealized', 'paperUnrealized',
+        'paperCash', 'paperEquity', 'paperRealized', 'paperUnrealized', 'paperStartingCash',
         'paperCollector', 'paperFeed', 'paperProvider', 'paperEntitlement',
         'paperLastBar', 'paperLastTrade', 'paperLastPaperTrade', 'paperMarket', 'paperGaps', 'paperStale',
-        'paperCycle', 'paperNextCycle', 'paperNotChecked',
+        'paperCycle', 'paperNextCycle', 'paperNotChecked', 'paperFeedMetaDetails',
         'paperPhase', 'paperDays', 'paperTradingDays', 'paperClosedTrades',
         'paperStrategyVersion', 'paperLastEvaluation', 'paperEvaluationWarning', 'paperDataError',
         'paperCohortStatus', 'paperCohortReturn', 'paperCohortDrawdown', 'paperCohortTrades',
         'paperCohortTurnover', 'paperCohortAverageExposure', 'paperCohortCurrentExposure',
         'paperCohortStart', 'paperCohortEnd', 'paperCohortModified',
         'paperCohortModifiedReason', 'paperCashComparator', 'paperEqualWeightComparator',
-        'paperEqualWeightCoverage', 'paperCohortCaution',
+        'paperEqualWeightCoverage', 'paperCohortCaution', 'paperCohortDetails', 'paperCohortDetailsSummary',
         'paperGuardrailStatus', 'paperDataLossHaltStatus', 'paperDataLossHalt', 'paperDailyStatus', 'paperDailyLoss', 'paperDailyBaseline',
         'paperWeeklyStatus', 'paperWeeklyLoss', 'paperWeeklyBaseline',
+        'paperSignalsWatchlistCard', 'paperTabSignals', 'paperSignalsTabCount',
+        'paperTabWatchlist', 'paperWatchTabCount', 'paperWatchAnomalyPill',
+        'paperPanelSignals', 'paperPanelWatchlist',
+        'paperSignalsQualifyingCount', 'paperSignalsBlockedCount', 'paperSignalsAllCount',
+        'paperSignalSearch', 'paperSignalsShowAll', 'paperWatchSearch',
         'paperWatchCount', 'paperWatchForm', 'paperSymbol', 'paperSymbolOptions', 'paperAddSymbol',
         'paperWatchMessage', 'paperWatchlist', 'paperPositions', 'paperSignals',
-        'paperTrades', 'paperUpdated'
+        'paperTrades', 'paperMethodologyDetails', 'paperUpdated'
     ].map(id => [id, document.getElementById(id)]));
     let latestDashboard = null;
     let requestInFlight = false;
     let actionInFlight = false;
     let refreshTimer = null;
+
+    const uiState = {
+        activeTab: 'signals',       // 'signals' | 'watchlist'
+        signalFilter: 'top10',      // 'top10' | 'qualifying' | 'blocked' | 'all'
+        signalSearch: '',
+        watchFilter: 'all',         // 'all' | 'active' | 'inactive' | 'legacy'
+        watchSearch: '',
+        cohortUserToggled: false,
+        cohortOpen: false,
+        feedMetaUserToggled: false,
+        feedMetaOpen: false
+    };
+    const pendingDisclosureSync = new WeakMap();
 
     const number = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
         ? null : Number(value);
@@ -739,6 +1151,7 @@
         }
     };
     const setError = message => {
+        if (!els.paperError) return;
         els.paperError.textContent = message ? readableText(message) : '';
         els.paperError.hidden = !message;
     };
@@ -757,6 +1170,7 @@
         return td;
     };
     const fillRows = (tbody, items, emptyText, columns, renderItem) => {
+        if (!tbody) return;
         tbody.replaceChildren();
         if (!Array.isArray(items) || items.length === 0) {
             const row = document.createElement('tr');
@@ -793,6 +1207,203 @@
     const universeStatusText = item => isOutsideUniverse(item)
         ? 'Outside supported universe — legacy holding/status'
         : 'In dated supported universe';
+    const isBlockingFlag = flag => Boolean(
+        flag && (flag.severity === 'blocking' || /^blocked\b/i.test(String(flag.message || '').trim()))
+    );
+    const isQualifyingSignal = item => Boolean(
+        item && (item.qualifies === true || String(item.label || '').trim().toLowerCase() === 'qualifies')
+    );
+    const isBlockedSignal = item => Boolean(
+        item && Array.isArray(item.flags) && item.flags.some(isBlockingFlag)
+    );
+
+    function renderFlagsCell(row, flags) {
+        const td = document.createElement('td');
+        const list = Array.isArray(flags) ? flags.filter(flag => flag && flag.message) : [];
+        if (list.length === 0) {
+            const none = document.createElement('span');
+            none.className = 'paper-flag-none';
+            none.textContent = 'None';
+            td.appendChild(none);
+        } else {
+            const wrap = document.createElement('div');
+            wrap.className = 'paper-flag-list';
+            list.forEach(flag => {
+                const pill = document.createElement('span');
+                pill.className = `paper-flag-pill ${isBlockingFlag(flag) ? 'is-blocking' : 'is-caution'}`;
+                pill.textContent = display(flag.message);
+                wrap.appendChild(pill);
+            });
+            td.appendChild(wrap);
+        }
+        row.appendChild(td);
+        return td;
+    }
+
+    function syncDisclosure(detailsEl, desiredOpen, userToggled, userOpen) {
+        if (!detailsEl) return;
+        const targetOpen = userToggled ? Boolean(userOpen) : Boolean(desiredOpen);
+        if (Boolean(detailsEl.open) !== targetOpen) {
+            pendingDisclosureSync.set(detailsEl, targetOpen);
+            detailsEl.open = targetOpen;
+        }
+    }
+
+    function applyTabState() {
+        const isSignals = uiState.activeTab !== 'watchlist';
+        if (els.paperTabSignals) {
+            els.paperTabSignals.classList.toggle('is-active', isSignals);
+            els.paperTabSignals.setAttribute('aria-selected', String(isSignals));
+            els.paperTabSignals.tabIndex = isSignals ? 0 : -1;
+        }
+        if (els.paperTabWatchlist) {
+            els.paperTabWatchlist.classList.toggle('is-active', !isSignals);
+            els.paperTabWatchlist.setAttribute('aria-selected', String(!isSignals));
+            els.paperTabWatchlist.tabIndex = !isSignals ? 0 : -1;
+        }
+        if (els.paperPanelSignals) els.paperPanelSignals.hidden = !isSignals;
+        if (els.paperPanelWatchlist) els.paperPanelWatchlist.hidden = isSignals;
+    }
+
+    function syncFilterChips(selector, attrName, activeValue) {
+        if (!root) return;
+        root.querySelectorAll(selector).forEach(btn => {
+            const isActive = btn.getAttribute(attrName) === activeValue;
+            btn.classList.toggle('is-active', isActive);
+            btn.setAttribute('aria-pressed', String(isActive));
+        });
+    }
+
+    function getRankedSignals(data) {
+        return Array.isArray(data?.signals)
+            ? [...data.signals].sort((a, b) => (number(a.rank) ?? Infinity) - (number(b.rank) ?? Infinity))
+            : [];
+    }
+
+    function renderSignalsSection(rankedSignals) {
+        const totalCount = rankedSignals.length;
+        const qualifyingCount = rankedSignals.filter(isQualifyingSignal).length;
+        const blockedCount = rankedSignals.filter(isBlockedSignal).length;
+
+        setText(els.paperSignalsTabCount, String(totalCount));
+        setText(els.paperSignalsQualifyingCount, String(qualifyingCount));
+        setText(els.paperSignalsBlockedCount, String(blockedCount));
+        setText(els.paperSignalsAllCount, String(totalCount));
+        syncFilterChips('[data-signal-filter]', 'data-signal-filter', uiState.signalFilter);
+        if (els.paperSignalSearch && els.paperSignalSearch.value !== uiState.signalSearch) {
+            els.paperSignalSearch.value = uiState.signalSearch;
+        }
+
+        const query = uiState.signalSearch.trim().toUpperCase();
+        let filtered = rankedSignals;
+        if (uiState.signalFilter === 'qualifying') {
+            filtered = rankedSignals.filter(isQualifyingSignal);
+        } else if (uiState.signalFilter === 'blocked') {
+            filtered = rankedSignals.filter(isBlockedSignal);
+        }
+        if (query) {
+            filtered = filtered.filter(item => String(item?.symbol || '').toUpperCase().includes(query));
+        } else if (uiState.signalFilter === 'top10') {
+            filtered = filtered.slice(0, 10);
+        }
+
+        const emptyText = totalCount === 0 ? 'No signals available.' : 'No signals match the current filter.';
+        fillRows(els.paperSignals, filtered, emptyText, 7, (row, item) => {
+            cell(row, item.rank);
+            cell(row, item.symbol);
+            cell(row, item.score);
+            cell(row, item.label);
+            renderFlagsCell(row, item.flags);
+            cell(row, item.why);
+            cell(row, timestamp(item.bar_at));
+        });
+
+        if (els.paperSignalsShowAll) {
+            const showButton = uiState.signalFilter === 'top10' && !query && totalCount > 10;
+            els.paperSignalsShowAll.hidden = !showButton;
+            if (showButton) {
+                els.paperSignalsShowAll.textContent = `Show all ${totalCount}`;
+            }
+        }
+    }
+
+    function renderWatchlistSection(watchlist) {
+        const list = Array.isArray(watchlist) ? watchlist : [];
+        const count = activeCount(list);
+        const inactiveCount = list.filter(item => item && item.active === false).length;
+        const legacyCount = list.filter(item => item && isOutsideUniverse(item)).length;
+
+        setText(els.paperWatchCount, `${count} / 50 active`);
+        setText(els.paperWatchTabCount, `${count}/50`);
+        if (els.paperWatchAnomalyPill) {
+            const anomalyParts = [];
+            if (inactiveCount > 0) anomalyParts.push(`${inactiveCount} inactive`);
+            if (legacyCount > 0) anomalyParts.push(`${legacyCount} legacy`);
+            els.paperWatchAnomalyPill.textContent = anomalyParts.join(' · ');
+            els.paperWatchAnomalyPill.hidden = anomalyParts.length === 0;
+        }
+
+        const symbolOptions = supportedWatchlistSymbols(list);
+        if (els.paperSymbolOptions) {
+            els.paperSymbolOptions.replaceChildren();
+            symbolOptions.forEach(symbol => {
+                const option = document.createElement('option');
+                option.value = symbol;
+                els.paperSymbolOptions.appendChild(option);
+            });
+        }
+        if (els.paperAddSymbol) {
+            els.paperAddSymbol.disabled = actionInFlight || count >= 50 || symbolOptions.length === 0;
+        }
+
+        syncFilterChips('[data-watch-filter]', 'data-watch-filter', uiState.watchFilter);
+        if (els.paperWatchSearch && els.paperWatchSearch.value !== uiState.watchSearch) {
+            els.paperWatchSearch.value = uiState.watchSearch;
+        }
+
+        const query = uiState.watchSearch.trim().toUpperCase();
+        let filtered = list;
+        if (uiState.watchFilter === 'active') {
+            filtered = list.filter(item => item && item.active !== false);
+        } else if (uiState.watchFilter === 'inactive') {
+            filtered = list.filter(item => item && item.active === false);
+        } else if (uiState.watchFilter === 'legacy') {
+            filtered = list.filter(item => item && isOutsideUniverse(item));
+        }
+        if (query) {
+            filtered = filtered.filter(item => String(item?.symbol || '').toUpperCase().includes(query));
+        }
+
+        const emptyText = list.length === 0 ? 'No symbols in the watchlist.' : 'No watchlist symbols match the current filter.';
+        fillRows(els.paperWatchlist, filtered, emptyText, 6, (row, item) => {
+            cell(row, item.symbol);
+            cell(row, money(item.last_price));
+            cell(row, timestamp(item.last_bar_at));
+            cell(row, item.source);
+            const universeCell = document.createElement('td');
+            const pill = document.createElement('span');
+            const outside = isOutsideUniverse(item);
+            pill.className = outside ? 'paper-pill paper-pill-legacy' : 'paper-pill paper-pill-supported';
+            pill.textContent = outside ? 'Legacy' : 'Supported';
+            pill.title = universeStatusText(item);
+            universeCell.appendChild(pill);
+            row.appendChild(universeCell);
+            const actionCell = document.createElement('td');
+            if (item.active === false) {
+                actionCell.textContent = 'Inactive';
+            } else {
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'paper-button paper-button-small';
+                remove.textContent = `Remove ${display(item.symbol)}`;
+                remove.setAttribute('aria-label', `Remove ${display(item.symbol)} from watchlist`);
+                remove.disabled = actionInFlight;
+                remove.addEventListener('click', () => changeWatchlist(item.symbol, 'remove'));
+                actionCell.appendChild(remove);
+            }
+            row.appendChild(actionCell);
+        });
+    }
 
     function renderGuardrailPeriod(elements, period, expectedLimit) {
         const status = period?.entry_halted === true || period?.status === 'entry halted'
@@ -819,8 +1430,10 @@
         setText(elements.baseline, baseline === null
             ? 'Not established'
             : `${money(baseline)}${period?.period ? ` · ${display(period.period)}` : ''}`);
-        elements.status.classList.toggle('is-halted', status === 'Entry halted');
-        elements.status.classList.toggle('is-active', status === 'Active');
+        if (elements.status) {
+            elements.status.classList.toggle('is-halted', status === 'Entry halted');
+            elements.status.classList.toggle('is-active', status === 'Active');
+        }
     }
 
     function render(data) {
@@ -831,27 +1444,41 @@
         latestDashboard = data;
 
         const enabled = account.automation_enabled === true;
-        els.paperVwapOverride.hidden = feed.vwap_disabled_today !== true;
-        setText(els.paperVwapOverride, feed.vwap_disabled_today === true
-            ? 'Today only: VWAP entry and exit rules are off. Stops, loss limits, and end-of-day exits remain active.'
-            : '');
+        if (els.paperVwapOverride) {
+            els.paperVwapOverride.hidden = feed.vwap_disabled_today !== true;
+            setText(els.paperVwapOverride, feed.vwap_disabled_today === true
+                ? 'Today only: VWAP entry and exit rules are off. Stops, loss limits, and end-of-day exits remain active.'
+                : '');
+        }
         const dataLossHaltEnabled = feed.data_loss_halt_enabled;
         if (typeof dataLossHaltEnabled === 'boolean') {
             setText(els.paperDataLossHaltStatus, dataLossHaltEnabled
                 ? 'All-day data-loss halt: on.'
                 : 'All-day data-loss halt: off. Lost updates will not stop new buys for the day.');
-            els.paperDataLossHalt.textContent = dataLossHaltEnabled
-                ? 'Turn off all-day data-loss halt'
-                : 'Turn on all-day data-loss halt';
-            els.paperDataLossHalt.disabled = actionInFlight;
+            if (els.paperDataLossHaltStatus) {
+                els.paperDataLossHaltStatus.classList.toggle('is-warning', dataLossHaltEnabled === false);
+            }
+            if (els.paperDataLossHalt) {
+                els.paperDataLossHalt.textContent = dataLossHaltEnabled
+                    ? 'Turn off all-day data-loss halt'
+                    : 'Turn on all-day data-loss halt';
+                els.paperDataLossHalt.disabled = actionInFlight;
+            }
         } else {
             setText(els.paperDataLossHaltStatus, 'All-day data-loss halt status is unavailable.');
-            els.paperDataLossHalt.disabled = true;
+            if (els.paperDataLossHaltStatus) {
+                els.paperDataLossHaltStatus.classList.remove('is-warning');
+            }
+            if (els.paperDataLossHalt) els.paperDataLossHalt.disabled = true;
         }
-        els.paperMode.textContent = `${display(account.mode || 'Paper mode')} · ${enabled ? 'automation on' : 'automation off'}`;
-        els.paperAutomation.textContent = enabled ? 'Pause new buys' : 'Resume new buys';
-        els.paperAutomation.setAttribute('aria-pressed', String(enabled));
-        els.paperAutomation.disabled = actionInFlight;
+        if (els.paperMode) {
+            els.paperMode.textContent = `${display(account.mode || 'Paper mode')} · ${enabled ? 'automation on' : 'automation off'}`;
+        }
+        if (els.paperAutomation) {
+            els.paperAutomation.textContent = enabled ? 'Pause new buys' : 'Resume new buys';
+            els.paperAutomation.setAttribute('aria-pressed', String(enabled));
+            els.paperAutomation.disabled = actionInFlight;
+        }
         if (!enabled) {
             setText(els.paperEntryStatus, 'New paper buys are paused.');
         } else if (feed.collector_running !== true) {
@@ -868,7 +1495,7 @@
         setMoney(els.paperEquity, account.equity);
         setMoney(els.paperRealized, account.realized_pnl);
         setMoney(els.paperUnrealized, account.unrealized_pnl);
-        setMoney(document.getElementById('paperStartingCash'), account.starting_cash ?? 1000);
+        setMoney(els.paperStartingCash, account.starting_cash ?? 1000);
 
         setText(els.paperCollector, feed.collector_running === true ? 'Running' : feed.collector_running === false ? 'Stopped' : 'Unknown');
         setText(els.paperFeed, feed.connected === true ? 'Connected' : feed.connected === false ? 'Disconnected' : 'Unknown');
@@ -886,7 +1513,12 @@
         setText(els.paperCycle, `${display(cycle.status_label)}${cycle.covered != null ? ` · ${cycle.covered} of ${activeCount(data.watchlist)} stocks current` : ''}${cycle.reason ? ` · ${cycle.reason}` : ''}`);
         setText(els.paperNextCycle, timestamp(cycle.next_at));
         setText(els.paperNotChecked, data.not_checked || 'Not checked: news, earnings dates, company financials, live bid-ask spread, trading halts, stock splits, unscheduled market closures.');
-        setText(els.paperDataError, feed.error ? `Feed/collector issue: ${readableText(feed.error)}` : '');
+        if (els.paperDataError) {
+            setText(els.paperDataError, feed.error ? `Feed/collector issue: ${readableText(feed.error)}` : '');
+            els.paperDataError.hidden = !feed.error;
+        }
+        const hasFeedIssue = Boolean(feed.error) || feed.connected === false || feed.collector_running === false || stale.length > 0;
+        syncDisclosure(els.paperFeedMetaDetails, hasFeedIssue, uiState.feedMetaUserToggled, uiState.feedMetaOpen);
 
         setText(els.paperPhase, display(evaluation.phase));
         setText(els.paperDays, display(evaluation.days_collected));
@@ -980,7 +1612,8 @@
             cohortCautions.push('Caution: equal-weight benchmark coverage completeness is unavailable; do not treat its return as a complete-universe result.');
         }
         setText(els.paperCohortCaution, cohortCautions.join(' '));
-        els.paperCohortCaution.hidden = cohortCautions.length === 0;
+        if (els.paperCohortCaution) els.paperCohortCaution.hidden = cohortCautions.length === 0;
+        syncDisclosure(els.paperCohortDetails, cohortAvailable, uiState.cohortUserToggled, uiState.cohortOpen);
 
         renderGuardrailPeriod({
             status: els.paperDailyStatus,
@@ -1010,42 +1643,13 @@
                 ? 'No entry halt reported'
                 : 'Status unavailable';
         setText(els.paperGuardrailStatus, overallStatus);
-        els.paperGuardrailStatus.classList.toggle('is-halted', reportedHalt === true);
-        els.paperGuardrailStatus.classList.toggle('is-active', reportedHalt === false);
+        if (els.paperGuardrailStatus) {
+            els.paperGuardrailStatus.classList.toggle('is-halted', reportedHalt === true);
+            els.paperGuardrailStatus.classList.toggle('is-active', reportedHalt === false);
+        }
 
-        const watchlist = Array.isArray(data.watchlist) ? data.watchlist : [];
-        const count = activeCount(watchlist);
-        setText(els.paperWatchCount, `${count} / 50 active`);
-        const symbolOptions = supportedWatchlistSymbols(watchlist);
-        els.paperSymbolOptions.replaceChildren();
-        symbolOptions.forEach(symbol => {
-            const option = document.createElement('option');
-            option.value = symbol;
-            els.paperSymbolOptions.appendChild(option);
-        });
-        els.paperAddSymbol.disabled = actionInFlight || count >= 50 || symbolOptions.length === 0;
-        fillRows(els.paperWatchlist, watchlist, 'No symbols in the watchlist.', 6, (row, item) => {
-            cell(row, item.symbol);
-            cell(row, money(item.last_price));
-            cell(row, timestamp(item.last_bar_at));
-            cell(row, item.source);
-            cell(row, universeStatusText(item));
-            const actionCell = document.createElement('td');
-            if (item.active === false) {
-                actionCell.textContent = 'Inactive';
-            } else {
-                const remove = document.createElement('button');
-                remove.type = 'button';
-                remove.className = 'paper-button paper-button-small';
-                remove.textContent = `Remove ${display(item.symbol)}`;
-                remove.setAttribute('aria-label', `Remove ${display(item.symbol)} from watchlist`);
-                remove.disabled = actionInFlight;
-                remove.addEventListener('click', () => changeWatchlist(item.symbol, 'remove'));
-                actionCell.appendChild(remove);
-            }
-            row.appendChild(actionCell);
-        });
-
+        applyTabState();
+        renderWatchlistSection(data.watchlist);
         fillRows(els.paperPositions, data.positions, 'No open positions.', 7, (row, item) => {
             cell(row, item.symbol);
             cell(row, quantity(item.quantity));
@@ -1053,20 +1657,9 @@
             cell(row, money(item.market_price));
             cell(row, money(item.unrealized_pnl), 'paper-pnl');
             cell(row, money(item.stop_price));
-            cell(row, Array.isArray(item.flags) && item.flags.length ? item.flags.map(flag => flag.message).join(' · ') : 'No flags from checks run');
+            renderFlagsCell(row, item.flags);
         });
-        const rankedSignals = Array.isArray(data.signals)
-            ? [...data.signals].sort((a, b) => (number(a.rank) ?? Infinity) - (number(b.rank) ?? Infinity))
-            : [];
-        fillRows(els.paperSignals, rankedSignals, 'No signals available.', 7, (row, item) => {
-            cell(row, item.rank);
-            cell(row, item.symbol);
-            cell(row, item.score);
-            cell(row, item.label);
-            cell(row, Array.isArray(item.flags) && item.flags.length ? item.flags.map(flag => flag.message).join(' · ') : 'No flags from checks run');
-            cell(row, item.why);
-            cell(row, timestamp(item.bar_at));
-        });
+        renderSignalsSection(getRankedSignals(data));
         const recentTrades = Array.isArray(data.trades)
             ? [...data.trades].sort((a, b) => (new Date(b.created_at).getTime() || 0) - (new Date(a.created_at).getTime() || 0)).slice(0, 10)
             : [];
@@ -1083,8 +1676,8 @@
         });
 
         setText(els.paperUpdated, `Dashboard refreshed ${new Date().toLocaleTimeString()}. Updates every 30 seconds.`);
-        els.paperContent.hidden = false;
-        els.paperLoading.hidden = true;
+        if (els.paperContent) els.paperContent.hidden = false;
+        if (els.paperLoading) els.paperLoading.hidden = true;
         setError('');
     }
 
@@ -1107,11 +1700,12 @@
         } catch (error) {
             setError(`${error.message || 'Unable to load paper-trading dashboard.'} Chat remains available; dashboard data will be retried.`);
             setText(els.paperEntryStatus, 'Paper-buy status is unavailable. Dashboard data may be out of date.');
-            els.paperAutomation.disabled = true;
-            els.paperDataLossHalt.disabled = true;
+            if (els.paperAutomation) els.paperAutomation.disabled = true;
+            if (els.paperDataLossHalt) els.paperDataLossHalt.disabled = true;
             setText(els.paperDataLossHaltStatus, 'All-day data-loss halt status is unavailable.');
+            if (els.paperDataLossHaltStatus) els.paperDataLossHaltStatus.classList.remove('is-warning');
             latestDashboard = null;
-            els.paperLoading.hidden = true;
+            if (els.paperLoading) els.paperLoading.hidden = true;
         } finally {
             requestInFlight = false;
         }
@@ -1153,44 +1747,146 @@
         await postAction('watchlist', { symbol, action }, `${symbol} ${action === 'add' ? 'added to' : 'removed from'} the watchlist.`);
     }
 
-    els.paperAutomation.addEventListener('click', () => {
-        const enabled = latestDashboard?.account?.automation_enabled === true;
-        postAction('automation', { enabled: !enabled });
-    });
-    els.paperDataLossHalt.addEventListener('click', () => {
-        const enabled = latestDashboard?.data?.data_loss_halt_enabled;
-        if (typeof enabled !== 'boolean') return;
-        if (enabled && !window.confirm('Turn off the all-day data-loss halt? New paper buys may occur after lost market updates, making results less reliable.')) return;
-        postAction('data-loss-halt', { enabled: !enabled });
-    });
-    els.paperWatchForm.addEventListener('submit', async event => {
-        event.preventDefault();
-        const symbol = els.paperSymbol.value.trim().toUpperCase();
-        if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol)) {
-            setText(els.paperWatchMessage, 'Enter a valid symbol (1–10 letters, numbers, periods, or hyphens).');
-            els.paperSymbol.focus();
-            return;
+    const tabButtons = [els.paperTabSignals, els.paperTabWatchlist].filter(Boolean);
+    const setActiveTab = (tabName, moveFocus = false) => {
+        uiState.activeTab = tabName === 'watchlist' ? 'watchlist' : 'signals';
+        applyTabState();
+        if (moveFocus) {
+            const activeBtn = uiState.activeTab === 'watchlist' ? els.paperTabWatchlist : els.paperTabSignals;
+            if (activeBtn && typeof activeBtn.focus === 'function') activeBtn.focus();
         }
-        const watchlist = latestDashboard?.watchlist || [];
-        const supportedSymbols = supportedWatchlistSymbols(watchlist);
-        if (!supportedSymbols.includes(symbol)) {
-            setText(els.paperWatchMessage, 'Choose a symbol from the dated supported universe shown in the suggestions.');
-            els.paperSymbol.focus();
-            return;
-        }
-        if (activeCount(watchlist) >= 50) {
-            setText(els.paperWatchMessage, 'The watchlist is at its 50-symbol maximum.');
-            return;
-        }
-        if (watchlist.some(item => item.active !== false && String(item.symbol).toUpperCase() === symbol)) {
-            setText(els.paperWatchMessage, `${symbol} is already active in the watchlist.`);
-            return;
-        }
-        if (await changeWatchlist(symbol, 'add')) {
-            els.paperSymbol.value = '';
-        }
+    };
+    tabButtons.forEach(btn => {
+        btn.addEventListener('click', () => {
+            setActiveTab(btn.getAttribute('data-paper-tab'));
+        });
+        btn.addEventListener('keydown', event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            const currentIdx = tabButtons.indexOf(btn);
+            if (currentIdx === -1) return;
+            event.preventDefault();
+            let nextIdx = currentIdx;
+            if (event.key === 'ArrowRight') nextIdx = (currentIdx + 1) % tabButtons.length;
+            else if (event.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + tabButtons.length) % tabButtons.length;
+            else if (event.key === 'Home') nextIdx = 0;
+            else if (event.key === 'End') nextIdx = tabButtons.length - 1;
+            const nextBtn = tabButtons[nextIdx];
+            if (nextBtn) setActiveTab(nextBtn.getAttribute('data-paper-tab'), true);
+        });
     });
 
+    root.querySelectorAll('[data-signal-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            uiState.signalFilter = btn.getAttribute('data-signal-filter') || 'top10';
+            if (latestDashboard) {
+                renderSignalsSection(getRankedSignals(latestDashboard));
+            } else {
+                syncFilterChips('[data-signal-filter]', 'data-signal-filter', uiState.signalFilter);
+            }
+        });
+    });
+    if (els.paperSignalSearch) {
+        els.paperSignalSearch.addEventListener('input', () => {
+            uiState.signalSearch = els.paperSignalSearch.value;
+            if (latestDashboard) renderSignalsSection(getRankedSignals(latestDashboard));
+        });
+    }
+    if (els.paperSignalsShowAll) {
+        els.paperSignalsShowAll.addEventListener('click', () => {
+            uiState.signalFilter = 'all';
+            if (latestDashboard) {
+                renderSignalsSection(getRankedSignals(latestDashboard));
+            } else {
+                syncFilterChips('[data-signal-filter]', 'data-signal-filter', uiState.signalFilter);
+            }
+        });
+    }
+
+    root.querySelectorAll('[data-watch-filter]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            uiState.watchFilter = btn.getAttribute('data-watch-filter') || 'all';
+            if (latestDashboard) {
+                renderWatchlistSection(latestDashboard.watchlist);
+            } else {
+                syncFilterChips('[data-watch-filter]', 'data-watch-filter', uiState.watchFilter);
+            }
+        });
+    });
+    if (els.paperWatchSearch) {
+        els.paperWatchSearch.addEventListener('input', () => {
+            uiState.watchSearch = els.paperWatchSearch.value;
+            if (latestDashboard) renderWatchlistSection(latestDashboard.watchlist);
+        });
+    }
+
+    if (els.paperCohortDetails) {
+        els.paperCohortDetails.addEventListener('toggle', () => {
+            if (pendingDisclosureSync.has(els.paperCohortDetails)) {
+                const expected = pendingDisclosureSync.get(els.paperCohortDetails);
+                pendingDisclosureSync.delete(els.paperCohortDetails);
+                if (Boolean(els.paperCohortDetails.open) === expected) return;
+            }
+            uiState.cohortUserToggled = true;
+            uiState.cohortOpen = Boolean(els.paperCohortDetails.open);
+        });
+    }
+    if (els.paperFeedMetaDetails) {
+        els.paperFeedMetaDetails.addEventListener('toggle', () => {
+            if (pendingDisclosureSync.has(els.paperFeedMetaDetails)) {
+                const expected = pendingDisclosureSync.get(els.paperFeedMetaDetails);
+                pendingDisclosureSync.delete(els.paperFeedMetaDetails);
+                if (Boolean(els.paperFeedMetaDetails.open) === expected) return;
+            }
+            uiState.feedMetaUserToggled = true;
+            uiState.feedMetaOpen = Boolean(els.paperFeedMetaDetails.open);
+        });
+    }
+
+    if (els.paperAutomation) {
+        els.paperAutomation.addEventListener('click', () => {
+            const enabled = latestDashboard?.account?.automation_enabled === true;
+            postAction('automation', { enabled: !enabled });
+        });
+    }
+    if (els.paperDataLossHalt) {
+        els.paperDataLossHalt.addEventListener('click', () => {
+            const enabled = latestDashboard?.data?.data_loss_halt_enabled;
+            if (typeof enabled !== 'boolean') return;
+            if (enabled && !window.confirm('Turn off the all-day data-loss halt? New paper buys may occur after lost market updates, making results less reliable.')) return;
+            postAction('data-loss-halt', { enabled: !enabled });
+        });
+    }
+    if (els.paperWatchForm) {
+        els.paperWatchForm.addEventListener('submit', async event => {
+            event.preventDefault();
+            const symbol = els.paperSymbol.value.trim().toUpperCase();
+            if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol)) {
+                setText(els.paperWatchMessage, 'Enter a valid symbol (1–10 letters, numbers, periods, or hyphens).');
+                els.paperSymbol.focus();
+                return;
+            }
+            const watchlist = latestDashboard?.watchlist || [];
+            const supportedSymbols = supportedWatchlistSymbols(watchlist);
+            if (!supportedSymbols.includes(symbol)) {
+                setText(els.paperWatchMessage, 'Choose a symbol from the dated supported universe shown in the suggestions.');
+                els.paperSymbol.focus();
+                return;
+            }
+            if (activeCount(watchlist) >= 50) {
+                setText(els.paperWatchMessage, 'The watchlist is at its 50-symbol maximum.');
+                return;
+            }
+            if (watchlist.some(item => item.active !== false && String(item.symbol).toUpperCase() === symbol)) {
+                setText(els.paperWatchMessage, `${symbol} is already active in the watchlist.`);
+                return;
+            }
+            if (await changeWatchlist(symbol, 'add')) {
+                els.paperSymbol.value = '';
+            }
+        });
+    }
+
+    applyTabState();
     fetchDashboard();
     refreshTimer = window.setInterval(fetchDashboard, POLL_INTERVAL_MS);
     document.addEventListener('visibilitychange', () => {

@@ -6,6 +6,12 @@
 
 function registerAlpineComponents() {
 
+const DEFAULT_MODELS = [
+    { id: 'gemma3:latest', label: 'Gemma 3' },
+    { id: 'llama3:latest', label: 'Llama 3' },
+    { id: 'qwen3.6:latest', label: 'Qwen 3.6' }
+];
+
 const INDEX_SUGGESTIONS = [
     { symbol: '^GSPC', name: 'S&P 500' },
     { symbol: '^IXIC', name: 'Nasdaq Composite' },
@@ -30,7 +36,9 @@ Alpine.data('chatInterface', () => ({
     input: '',
     loading: false,
     requestController: null,
-    modelSelect: 'gemma3',
+    availableModels: [...DEFAULT_MODELS],
+    modelSelect: DEFAULT_MODELS[0].id,
+    userChangedModel: false,
     indexInput: '',
     indexSuggestionsOpen: false,
     indexActiveSuggestion: -1,
@@ -63,10 +71,64 @@ Alpine.data('chatInterface', () => ({
             });
         });
     },
+
+    async loadModels() {
+        if (typeof fetchAvailableModels !== 'function') return;
+
+        const data = await fetchAvailableModels();
+        if (!data || !Array.isArray(data.models)) {
+            return;
+        }
+
+        const seen = new Set();
+        const normalized = [];
+        for (const m of data.models) {
+            if (!m || typeof m.id !== 'string') continue;
+            const id = m.id.trim();
+            if (!id || seen.has(id)) continue;
+            seen.add(id);
+            const label = (typeof m.label === 'string' && m.label.trim())
+                ? m.label.trim()
+                : id;
+            normalized.push({ id, label });
+        }
+
+        if (!normalized.length) {
+            return;
+        }
+
+        const defaultModel = typeof data.default_model === 'string'
+            ? data.default_model.trim()
+            : '';
+        const targetModel = (
+            this.userChangedModel
+            && normalized.some(m => m.id === this.modelSelect)
+        )
+            ? this.modelSelect
+            : (normalized.some(m => m.id === defaultModel)
+                ? defaultModel
+                : normalized[0].id);
+
+        this.availableModels = normalized;
+        this.modelSelect = targetModel;
+        this.$nextTick(() => {
+            this.modelSelect = targetModel;
+            const selectEl = this.$el?.querySelector?.('.model-select-wrap select');
+            if (selectEl && selectEl.value !== targetModel) {
+                selectEl.value = targetModel;
+            }
+        });
+    },
     
     init() {
-        // Focus input on load
+        this.loadModels();
+
+        // Focus input on load and sync initial select value after x-for renders
         this.$nextTick(() => {
+            const selectEl = this.$el?.querySelector?.('.model-select-wrap select');
+            if (selectEl && selectEl.value !== this.modelSelect) {
+                selectEl.value = this.modelSelect;
+            }
             this.$refs.chatInput?.focus();
         });
         
@@ -92,6 +154,7 @@ Alpine.data('chatInterface', () => ({
         // Show loading
         this.loading = true;
         this.requestController = new AbortController();
+        this.$nextTick(() => this.scrollToBottom());
         
         try {
             const data = await sendChatMessage(
@@ -200,6 +263,7 @@ Alpine.data('chatInterface', () => ({
             this.chatHistory = [];
             this.indexInput = '';
             this.indexSuggestionsOpen = false;
+            try { await fetch('/chat/reset', { method: 'POST' }); } catch (_) {}
             await this.sendMessage(`index:${symbol}|${friendly}`);
         } catch (error) {
             console.error('Unable to validate index symbol:', error);
@@ -218,8 +282,9 @@ Alpine.data('chatInterface', () => ({
                 isAnalysis: true,
                 toolUpdates: data.tool_updates
             });
-            // Initialize collapsible sections after DOM update
+            // Initialize analysis cards and collapsible sections after DOM update
             this.$nextTick(() => {
+                try { if (typeof initAnalysisCards === 'function') initAnalysisCards(); } catch (e) { console.warn('initAnalysisCards failed', e); }
                 try { initCollapsibles(); } catch (e) { console.warn('initCollapsibles failed', e); }
                 this.scrollToBottom();
             });
@@ -230,8 +295,10 @@ Alpine.data('chatInterface', () => ({
             this.chatHistory.push({
                 role: 'assistant',
                 content: data.reply,
-                toolUpdates: data.tool_updates
+                toolUpdates: data.tool_updates,
+                analyzeTicker: (typeof data.analyze_ticker === 'string' ? data.analyze_ticker.trim() : '')
             });
+            this.$nextTick(() => this.scrollToBottom());
         } else if (data.reply && data.analysis_html) {
             // Store reply but don't display if analysis already shown
             // (Already handled by backend logic)
@@ -248,6 +315,7 @@ Alpine.data('chatInterface', () => ({
         if (this.loading) return;
         this.chatHistory = [];
         this.input = '';
+        fetch('/chat/reset', { method: 'POST' }).catch(() => {});
         this.$nextTick(() => {
             this.$refs.chatInput?.focus();
         });
@@ -260,7 +328,7 @@ Alpine.data('chatInterface', () => ({
     scrollToBottom() {
         requestAnimationFrame(() => {
             window.scrollTo({
-                top: document.body.scrollHeight,
+                top: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
                 behavior: 'smooth'
             });
         });
@@ -309,17 +377,32 @@ Alpine.data('themeToggle', () => ({
         const isDark = this.theme === 'dark';
         const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
         const tickColor = isDark ? '#64748b' : '#94a3b8';
+        const tooltipBg = isDark ? 'rgba(26,29,39,0.95)' : 'rgba(255,255,255,0.98)';
+        const tooltipTitle = isDark ? '#f1f5f9' : '#0f172a';
+        const tooltipBody = isDark ? '#94a3b8' : '#475569';
+        const tooltipBorder = isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)';
         
         chartInstances.forEach((chart) => {
+            if (!chart || !chart.options) return;
             if (chart.options.scales) {
                 ['x', 'y'].forEach(axis => {
-                    if (chart.options.scales[axis]) {
-                        chart.options.scales[axis].grid.color = gridColor;
-                        chart.options.scales[axis].ticks.color = tickColor;
+                    const axisCfg = chart.options.scales[axis];
+                    if (axisCfg) {
+                        if (axisCfg.grid) axisCfg.grid.color = gridColor;
+                        if (axisCfg.ticks) axisCfg.ticks.color = tickColor;
                     }
                 });
             }
-            chart.update();
+            if (chart.options.plugins && chart.options.plugins.tooltip) {
+                const tooltip = chart.options.plugins.tooltip;
+                tooltip.backgroundColor = tooltipBg;
+                tooltip.titleColor = tooltipTitle;
+                tooltip.bodyColor = tooltipBody;
+                tooltip.borderColor = tooltipBorder;
+            }
+            if (typeof chart.update === 'function') {
+                chart.update('none');
+            }
         });
     }
 }));
@@ -576,55 +659,124 @@ Alpine.data('marketOverview', () => ({
 // Stock Modal Component
 // ===================================================================
 
+const _OWNERSHIP_CACHE_TTL_MS = 5 * 60 * 1000;
+const _ownershipCache = new Map();
+const _ownershipInFlight = new Map();
+
+function _extractOwnershipPayload(data) {
+    const ownership = (data && (data.ownership || (data.get && typeof data.get === 'function' && data.get('ownership')))) || null;
+    if (!ownership || typeof ownership !== 'object') return null;
+    const allNull = Object.values(ownership).every(v => v === null || v === undefined || v === '');
+    return allNull ? null : ownership;
+}
+
+function _getCachedOwnership(symbol) {
+    const key = String(symbol || '').trim().toUpperCase();
+    if (!key) return null;
+    const entry = _ownershipCache.get(key);
+    if (!entry) return null;
+    if (Date.now() - entry.at > _OWNERSHIP_CACHE_TTL_MS) {
+        _ownershipCache.delete(key);
+        return null;
+    }
+    return entry.data;
+}
+
+function fetchStockOwnership(symbol) {
+    const key = String(symbol || '').trim().toUpperCase();
+    if (!key || key.startsWith('^')) return Promise.resolve(null);
+
+    const cached = _getCachedOwnership(key);
+    if (cached !== null) return Promise.resolve(cached);
+
+    if (_ownershipInFlight.has(key)) {
+        return _ownershipInFlight.get(key);
+    }
+
+    const req = fetch(`/api/stock-info?symbol=${encodeURIComponent(key)}`)
+        .then(r => (r.ok ? r.json() : null))
+        .then(data => {
+            const ownership = _extractOwnershipPayload(data);
+            if (ownership) {
+                _ownershipCache.set(key, { data: ownership, at: Date.now() });
+                return ownership;
+            }
+            return null;
+        })
+        .catch(() => null)
+        .finally(() => {
+            _ownershipInFlight.delete(key);
+        });
+
+    _ownershipInFlight.set(key, req);
+    return req;
+}
+
+window.prefetchStockOwnership = function(symbol) {
+    fetchStockOwnership(symbol).catch(() => {});
+};
+
 Alpine.data('stockModal', () => ({
     isOpen: false,
     currentStock: null,
-    
+    ownershipLoading: false,
+    _openSeq: 0,
+
     open(item) {
-        this.currentStock = item;
+        const seq = ++this._openSeq;
+        const symbol = String((item && item.symbol) || '').trim().toUpperCase();
+        const isIdx = symbol.startsWith('^');
+        const cached = isIdx ? null : (item && item.ownership ? item.ownership : _getCachedOwnership(symbol));
+
+        this.currentStock = { ...(item || {}), ownership: cached || null };
+        this.ownershipLoading = !isIdx && !cached;
         this.isOpen = true;
         document.body.style.overflow = 'hidden';
-        // Enrich with ownership and other lightweight info
-        try {
-            fetch(`/api/stock-info?symbol=${encodeURIComponent(item.symbol)}`)
-                .then(r => {
-                    if (!r.ok) return null;
-                    return r.json();
-                })
-                .then(data => {
-                    if (!data) return;
-                    // Merge ownership into currentStock for modal display
-                    const ownership = (data && (data.ownership || (data.get && typeof data.get === 'function' && data.get('ownership')))) || null;
-                    if (ownership) {
-                        this.currentStock.ownership = ownership;
-                        return;
-                    }
 
-                    // If ownership is missing or all-null, do one retry after a short delay
-                    const allNull = ownership && Object.values(ownership).every(v => v === null);
-                    if (!ownership || allNull) {
-                        setTimeout(() => {
-                            fetch(`/api/stock-info?symbol=${encodeURIComponent(item.symbol)}`)
-                                .then(rr => rr.ok ? rr.json() : null)
-                                .then(d2 => {
-                                    if (!d2) return;
-                                    const o2 = d2.ownership || (d2.get && typeof d2.get === 'function' && d2.get('ownership')) || null;
-                                    if (o2) this.currentStock.ownership = o2;
-                                })
-                                .catch(() => {});
-                        }, 600);
-                    }
-                })
-                .catch(() => {});
-        } catch (e) {
-            // ignore enrichment errors
-        }
+        if (isIdx || cached) return;
+
+        fetchStockOwnership(symbol)
+            .then(ownership => {
+                if (seq !== this._openSeq || !this.currentStock) return;
+                this.currentStock = { ...this.currentStock, ownership: ownership || {} };
+            })
+            .finally(() => {
+                if (seq === this._openSeq) {
+                    this.ownershipLoading = false;
+                }
+            });
     },
-    
+
     close() {
+        this._openSeq++;
         this.isOpen = false;
+        this.ownershipLoading = false;
         this.currentStock = null;
         document.body.style.overflow = 'auto';
+    },
+
+    get isIndex() {
+        return String((this.currentStock && this.currentStock.symbol) || '').trim().startsWith('^');
+    },
+
+    get showOwnershipSection() {
+        return Boolean(this.currentStock && !this.isIndex);
+    },
+
+    ownershipDisplay(field) {
+        const own = this.currentStock && this.currentStock.ownership;
+        const val = own && own[field];
+        if (!val || val === 'N/A' || val === 'Ownership data unavailable') {
+            return 'Unavailable';
+        }
+        return val;
+    },
+
+    isOwnershipUnavailable(field) {
+        if (this.ownershipLoading) return false;
+        const own = this.currentStock && this.currentStock.ownership;
+        const val = own && own[field];
+        return !val || val === 'N/A' || val === 'Ownership data unavailable';
     },
     
     get stock() {
@@ -814,14 +966,18 @@ Alpine.data('scrollIndicator', () => ({
     },
     
     checkScroll() {
-        const distFromBottom = document.body.scrollHeight - window.scrollY - window.innerHeight;
+        const scrollHeight = Math.max(
+            document.documentElement.scrollHeight,
+            document.body.scrollHeight
+        );
+        const distFromBottom = scrollHeight - window.scrollY - window.innerHeight;
         this.visible = distFromBottom > 200;
     },
     
     scrollToBottom() {
         requestAnimationFrame(() => {
             window.scrollTo({
-                top: document.body.scrollHeight,
+                top: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
                 behavior: 'smooth'
             });
         });

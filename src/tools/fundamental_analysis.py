@@ -98,6 +98,11 @@ class FundamentalAnalysis(AnalysisTool):
             # Efficiency Metrics
             "inventory_turnover": info.get("inventoryTurnover"),
             "asset_turnover": info.get("assetTurnover"),
+
+            # Company Profile
+            "business_summary": info.get("longBusinessSummary") or info.get("description"),
+            "sector": info.get("sector"),
+            "industry": info.get("industry"),
         }
     
     @staticmethod

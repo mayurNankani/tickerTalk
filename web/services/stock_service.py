@@ -14,6 +14,7 @@ from adapters.news.finnhub_adapter import FinnhubNewsAdapter
 from adapters.sentiment.finbert_adapter import FinbertSentimentAdapter
 from adapters.company_lookup.yahoo_company_lookup_adapter import YahooCompanyLookupAdapter
 from models import StockAnalysis, CompanyMatch
+from services.formatting_service import FormattingService
 from core.models.market import MarketOverview
 
 
@@ -191,6 +192,51 @@ class StockAnalysisService:
             short_name=match.get('short_name')
         )
     
+    @staticmethod
+    def _extract_company_description(
+        profile: Optional[Dict[str, Any]] = None,
+        quote: Optional[Dict[str, Any]] = None,
+        recommendations: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Build a concise one-line company description from already-fetched profile/quote data."""
+        sources: List[Dict[str, Any]] = []
+        if isinstance(profile, dict):
+            sources.append(profile)
+        if isinstance(quote, dict):
+            qdata = quote.get('data')
+            if isinstance(qdata, dict):
+                sources.append(qdata)
+            sources.append(quote)
+        if isinstance(recommendations, dict):
+            rec_profile = recommendations.get('company_profile')
+            if isinstance(rec_profile, dict):
+                sources.append(rec_profile)
+            fund = recommendations.get('fundamental')
+            if isinstance(fund, dict):
+                sources.append(fund)
+
+        business_summary = None
+        industry = None
+        sector = None
+        for src in sources:
+            if not business_summary:
+                business_summary = (
+                    src.get('business_summary')
+                    or src.get('longBusinessSummary')
+                    or src.get('description')
+                )
+            if not industry:
+                industry = src.get('industry')
+            if not sector:
+                sector = src.get('sector')
+
+        display_desc, _ = FormattingService.build_company_description(
+            business_summary=business_summary,
+            industry=industry,
+            sector=sector,
+        )
+        return display_desc
+
     def get_analysis(self, ticker: str, company_name: str) -> StockAnalysis:
         """Get complete stock analysis (now leveraging unified use-case)."""
         unified = self.use_case.run(ticker)
@@ -200,16 +246,24 @@ class StockAnalysisService:
             recommendations = self.repository.get_recommendations(ticker)
             news = self.repository.get_news(ticker)
             price_history = self.repository.get_price_history(ticker, period='1mo')
+            company_description = self._extract_company_description(
+                quote=quote,
+                recommendations=recommendations,
+            )
             return StockAnalysis(
                 ticker=ticker,
                 company_name=company_name,
                 quote=quote,
                 recommendations=recommendations,
                 news=news,
-                price_history=price_history
+                price_history=price_history,
+                company_description=company_description,
             )
         # Preserve original shape but embed unified recommendation report under recommendations['unified']
         quote = unified.get('quote') or self.repository.get_quote(ticker)
+        profile = unified.get('company_profile') or {}
+        if not isinstance(profile, dict):
+            profile = {}
         legacy = unified.get('legacy_components', {})
         rec_report = unified.get('recommendation_report')
         # ------------------------------------------------------------------
@@ -267,6 +321,7 @@ class StockAnalysisService:
             'short_term': short_term,
             'medium_term': medium_term,
             'long_term': long_term,
+            'company_profile': profile,
         }
         news = self.repository.get_news(ticker)
         price_history = self.repository.get_price_history(ticker, period='1mo')
@@ -275,6 +330,11 @@ class StockAnalysisService:
         insiders = unified.get('insiders') or self.repository.get_insider_transactions(ticker)
         dividends = unified.get('dividends') or self.repository.get_dividend_history(ticker)
         peers = unified.get('peers') or self.repository.get_peer_comparison(ticker)
+        company_description = self._extract_company_description(
+            profile=profile,
+            quote=quote,
+            recommendations=recommendations,
+        )
 
         return StockAnalysis(
             ticker=ticker,
@@ -287,6 +347,7 @@ class StockAnalysisService:
             insiders=insiders,
             dividends=dividends,
             peers=peers,
+            company_description=company_description,
         )
     
     def get_earnings(self, ticker: str) -> Dict[str, Any]:

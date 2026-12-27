@@ -992,6 +992,14 @@ class StockAnalysisAgentImproved:
             Dict with short_term, medium_term, long_term recommendations plus scores
         """
         analysis = self.analyze_stock(ticker)
+        fund_raw = analysis.get("fundamental_analysis")
+        if not isinstance(fund_raw, dict):
+            fund_raw = {}
+        company_profile = {
+            "business_summary": fund_raw.get("business_summary"),
+            "sector": fund_raw.get("sector"),
+            "industry": fund_raw.get("industry"),
+        }
         fundamental_rec = self.get_fundamental_recommendation(analysis["fundamental_analysis"])
         technical_rec = self.get_technical_recommendation(analysis["technical_analysis"])
         
@@ -1046,7 +1054,8 @@ class StockAnalysisAgentImproved:
             "long_term": long_term,
             "fundamental": fundamental_rec,
             "technical": technical_rec,
-            "sentiment": sentiment_rec
+            "sentiment": sentiment_rec,
+            "company_profile": company_profile,
         }
 
     # Keep the existing search methods

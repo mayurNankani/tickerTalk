@@ -133,15 +133,25 @@ class StockAnalysisUseCase:
             dividends = self.market_data.get_dividend_history(symbol) if hasattr(self.market_data, 'get_dividend_history') else []
             peers = self.market_data.get_peer_comparison(symbol) if hasattr(self.market_data, 'get_peer_comparison') else []
 
+        company_profile = legacy_recs.get("company_profile") or {}
+        if not isinstance(company_profile, dict):
+            company_profile = {}
+
+        quote_payload: Dict[str, Any] = {
+            "price": quote.price,
+            "currency": quote.currency,
+            "name": quote.name,
+        }
+        for profile_key in ("business_summary", "sector", "industry"):
+            if company_profile.get(profile_key):
+                quote_payload[profile_key] = company_profile[profile_key]
+
         # Presentation dict (still used by existing formatting service)
         presentation = {
             "ticker": symbol,
             "company_name": company_name,
-            "quote": {
-                "price": quote.price,
-                "currency": quote.currency,
-                "name": quote.name,
-            },
+            "quote": quote_payload,
+            "company_profile": company_profile,
             "recommendation_report": self._serialize_report(report),
             "legacy_components": {
                 "fundamental": fundamental,

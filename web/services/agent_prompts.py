@@ -3,7 +3,40 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Dict, List
+
+
+_TRANSIENT_ERROR_PATTERNS = (
+    re.compile(r"^i ran into an issue\.?\s*please rephrase\.?$", re.IGNORECASE),
+    re.compile(r"^sorry,\s+.+\s+(?:timed out|could not process your request)", re.IGNORECASE),
+    re.compile(r"^sorry,\s+something went wrong\.", re.IGNORECASE),
+    re.compile(r"^processing stopped\.?$", re.IGNORECASE),
+)
+
+
+def is_transient_error_reply(reply: str) -> bool:
+    """Return True when an assistant reply is a transient error/fallback that must not pollute history."""
+    plain = re.sub(r"<[^>]+>", "", reply or "").strip()
+    if not plain:
+        return True
+    return any(pattern.search(plain) for pattern in _TRANSIENT_ERROR_PATTERNS)
+
+
+def sanitize_conversation_history(
+    conversation_history: List[Dict[str, str]],
+) -> List[Dict[str, str]]:
+    """Drop transient error assistant turns (and their paired user turns) from prompt history."""
+    cleaned: List[Dict[str, str]] = []
+    for msg in conversation_history or []:
+        role = (msg.get("role") or "user").lower()
+        content = msg.get("content") or ""
+        if role == "assistant" and is_transient_error_reply(content):
+            if cleaned and (cleaned[-1].get("role") or "").lower() == "user":
+                cleaned.pop()
+            continue
+        cleaned.append(msg)
+    return cleaned
 
 
 def build_tool_descriptions(tool_schemas: List[Dict]) -> str:
@@ -40,7 +73,8 @@ def build_chat_prompt(
 ) -> str:
     """Build chat transcript prompt consumed by the LLM backend."""
     prompt_parts: List[str] = [f"[SYSTEM]\n{system_prompt}\n"]
-    for msg in conversation_history[-10:]:
+    sanitized = sanitize_conversation_history(conversation_history)
+    for msg in sanitized[-10:]:
         role = msg.get("role", "user").capitalize()
         prompt_parts.append(f"[{role}]\n{msg.get('content', '')}\n")
 
