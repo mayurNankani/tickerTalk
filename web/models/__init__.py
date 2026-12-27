@@ -148,6 +148,7 @@ class StockAnalysis:
     dividends: list = None
     peers: list = None
     company_description: str = ""
+    technical_report: Optional[Dict[str, Any]] = None
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary"""
@@ -162,5 +163,6 @@ class StockAnalysis:
             'insiders': self.insiders,
             'dividends': self.dividends,
             'peers': self.peers,
-            'company_description': self.company_description
+            'company_description': self.company_description,
+            'technical_report': self.technical_report,
         }

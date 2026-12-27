@@ -48,7 +48,9 @@ class TTLCache:
 
 
 # Module-level singletons — shared across all requests in the same process
-quote_cache = TTLCache(default_ttl=300)   # 5 min — intraday prices
-news_cache = TTLCache(default_ttl=600)    # 10 min — news changes less often
-history_cache = TTLCache(default_ttl=180) # 3 min — price history (chart)
-analysis_cache = TTLCache(default_ttl=600) # 10 min — formatted analysis HTML + news articles
+quote_cache = TTLCache(default_ttl=300)     # 5 min — intraday prices
+news_cache = TTLCache(default_ttl=600)      # 10 min — news changes less often
+history_cache = TTLCache(default_ttl=180)   # 3 min — price history (chart)
+analysis_cache = TTLCache(default_ttl=600)  # 10 min — formatted analysis HTML + news articles
+ohlcv_cache = TTLCache(default_ttl=900)     # 15 min — daily OHLCV candles for technical engine
+benchmark_cache = TTLCache(default_ttl=1800)  # 30 min — SPY / sector ETF / ^VIX daily candles

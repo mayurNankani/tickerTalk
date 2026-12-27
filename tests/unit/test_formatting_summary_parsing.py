@@ -260,7 +260,7 @@ def test_company_description_css_and_cache_buster_present():
 
     assert ".stock-company-desc" in style_css
     assert ".company-desc-toggle" in style_css
-    assert "/static/style.css?v=22" in index_html
+    assert "/static/style.css?v=24" in index_html
 
 
 class TestOptionAAnalysisCard:
@@ -516,9 +516,9 @@ def test_option_a_frontend_js_css_wiring_and_cache_busters():
     ):
         assert selector in style_css
 
-    assert "/static/style.css?v=22" in index_html
+    assert "/static/style.css?v=24" in index_html
     assert "/static/components.js?v=15" in index_html
-    assert "/static/main.js?v=20" in index_html
+    assert "/static/main.js?v=21" in index_html
     assert "getLabelForValue" in main_js
     assert "toggle-company-desc" in main_js
     assert "height: 220px !important;" not in style_css

@@ -39,7 +39,9 @@ class YahooFinanceAdapter(MarketDataAdapter):
                 '1mo': '1d',
                 '3mo': '1d',
                 '6mo': '1d',
-                '1y': '1d'
+                '1y': '1d',
+                '2y': '1d',
+                '5y': '1d',
             }
             interval = interval_map.get(period, '1d')
             # yfinance limits: intraday intervals require shorter periods; fall back if invalid
