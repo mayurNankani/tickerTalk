@@ -266,8 +266,8 @@ def test_format_market_pulse_html_escapes_xss_payloads():
 
 def test_frontend_market_pulse_contracts_exist_in_html_js_and_css():
     index_html = (ROOT_DIR / "web" / "index.html").read_text(encoding="utf-8")
-    components_js = (ROOT_DIR / "web" / "components.js").read_text(encoding="utf-8")
-    style_css = (ROOT_DIR / "web" / "style.css").read_text(encoding="utf-8")
+    components_js = (ROOT_DIR / "web" / "js" / "components" / "chat-interface.js").read_text(encoding="utf-8")
+    style_css = (ROOT_DIR / "web" / "styles" / "market-pulse.css").read_text(encoding="utf-8")
 
     # Starter chip in index.html
     assert "How's the market doing today?" in index_html

@@ -15,7 +15,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 INDEX_HTML_PATH = ROOT / "web" / "index.html"
 STYLE_CSS_PATH = ROOT / "web" / "style.css"
+STYLES_DIR = ROOT / "web" / "styles"
+JS_DIR = ROOT / "web" / "js"
 MAIN_JS_PATH = ROOT / "web" / "main.js"
+COMPONENTS_JS_PATH = ROOT / "web" / "components.js"
+PAPER_JS_PATHS = (
+    JS_DIR / "paper-charts.js",
+    JS_DIR / "paper-renderers.js",
+    JS_DIR / "paper-dashboard.js",
+)
 JSC_PATH = Path("/System/Library/Frameworks/JavaScriptCore.framework/Versions/Current/Helpers/jsc")
 
 # All 75 preserved #paper* DOM IDs from the pre-redesign dashboard contract.
@@ -216,10 +224,8 @@ def _parse_paper_dashboard() -> _Node:
     return dashboard
 
 
-def _extract_paper_iife(main_js: str) -> str:
-    marker = "// Local paper-trading dashboard"
-    idx = main_js.index(marker)
-    return main_js[idx:]
+def _load_paper_js_bundle() -> str:
+    return "\n\n".join(path.read_text(encoding="utf-8") for path in PAPER_JS_PATHS)
 
 
 def _run_jsc_script(script: str) -> dict:
@@ -418,7 +424,10 @@ def test_non_negotiable_warnings_are_not_nested_inside_details():
 
 
 def test_paper_dashboard_css_grid_and_component_styles():
-    style_css = STYLE_CSS_PATH.read_text(encoding="utf-8")
+    style_css = "\n".join(
+        (STYLES_DIR / name).read_text(encoding="utf-8")
+        for name in ("paper-dashboard.css", "paper-tables.css")
+    )
 
     desktop_grid = re.search(r"\.paper-summary-grid\s*\{[^}]*grid-template-columns:\s*repeat\(5,\s*minmax\(0,\s*1fr\)\)", style_css)
     assert desktop_grid is not None, ".paper-summary-grid must use repeat(5, minmax(0, 1fr)) on desktop"
@@ -450,14 +459,17 @@ def test_paper_dashboard_css_grid_and_component_styles():
 
 @pytest.mark.skipif(not JSC_PATH.exists(), reason="JavaScriptCore jsc binary not available")
 def test_main_js_syntax_valid_in_jsc():
-    script = f"new Function(read({json.dumps(str(MAIN_JS_PATH))})); print(JSON.stringify({{ ok: true }}));"
+    js_files = sorted(JS_DIR.rglob("*.js")) + [COMPONENTS_JS_PATH, MAIN_JS_PATH]
+    assert js_files, "Expected modular JS files under web/js/"
+    checks = "\n".join(f"new Function(read({json.dumps(str(path))}));" for path in js_files)
+    script = f"{checks}\nprint(JSON.stringify({{ ok: true, count: {len(js_files)} }}));"
     result = _run_jsc_script(script)
-    assert result == {"ok": True}
+    assert result == {"ok": True, "count": len(js_files)}
 
 
 @pytest.mark.skipif(not JSC_PATH.exists(), reason="JavaScriptCore jsc binary not available")
 def test_paper_dashboard_js_behaviors_in_mocked_dom():
-    paper_iife = _extract_paper_iife(MAIN_JS_PATH.read_text(encoding="utf-8"))
+    paper_iife = _load_paper_js_bundle()
 
     harness = r"""
     const ids = {};

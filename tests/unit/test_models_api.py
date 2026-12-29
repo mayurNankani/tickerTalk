@@ -328,7 +328,7 @@ def test_chat_route_defaults_to_llm_service_default_model_when_omitted():
 
 def test_frontend_model_selector_wiring_sanity():
     services_js = (ROOT / "web" / "services.js").read_text(encoding="utf-8")
-    components_js = (ROOT / "web" / "components.js").read_text(encoding="utf-8")
+    components_js = (ROOT / "web" / "js" / "components" / "chat-interface.js").read_text(encoding="utf-8")
     index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
     # services.js defines fetchAvailableModels calling /api/models
@@ -462,7 +462,7 @@ def test_call_ollama_timeout_returns_friendly_message_without_raw_internals(monk
 
 
 def test_frontend_autoscroll_and_components_cache_bust_wiring():
-    components_js = (ROOT / "web" / "components.js").read_text(encoding="utf-8")
+    components_js = (ROOT / "web" / "js" / "components" / "chat-interface.js").read_text(encoding="utf-8")
     index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
     send_start = components_js.index("async sendMessage(")

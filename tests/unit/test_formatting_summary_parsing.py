@@ -255,7 +255,10 @@ class TestCompanyDescriptionRendering:
 
 
 def test_company_description_css_and_cache_buster_present():
-    style_css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+    style_css = "\n".join(
+        (ROOT / "web" / "styles" / name).read_text(encoding="utf-8")
+        for name in ("analysis-card-layout.css", "analysis-card-controls.css")
+    )
     index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
     assert ".stock-company-desc" in style_css
@@ -494,9 +497,14 @@ class TestOptionAAnalysisCard:
 
 
 def test_option_a_frontend_js_css_wiring_and_cache_busters():
-    main_js = (ROOT / "web" / "main.js").read_text(encoding="utf-8")
-    components_js = (ROOT / "web" / "components.js").read_text(encoding="utf-8")
-    style_css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+    main_js = "\n".join(
+        (ROOT / "web" / "js" / name).read_text(encoding="utf-8")
+        for name in ("chart-levels.js", "chart-renderer.js", "analysis-charts.js", "analysis-cards.js")
+    )
+    components_js = (ROOT / "web" / "js" / "components" / "chat-interface.js").read_text(encoding="utf-8")
+    style_css = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted((ROOT / "web" / "styles").glob("*.css"))
+    )
     index_html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 
     assert "window.initAnalysisCards" in main_js

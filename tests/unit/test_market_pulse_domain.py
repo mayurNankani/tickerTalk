@@ -120,7 +120,12 @@ def _make_sector_performances(green_count: int) -> list[SectorPerformance]:
     "rel_path",
     [
         "core/models/market_pulse.py",
-        "core/analysis/market_pulse.py",
+        "core/analysis/market_pulse/__init__.py",
+        "core/analysis/market_pulse/session.py",
+        "core/analysis/market_pulse/volume.py",
+        "core/analysis/market_pulse/snapshots.py",
+        "core/analysis/market_pulse/regime.py",
+        "core/analysis/market_pulse/assembler.py",
     ],
 )
 def test_domain_modules_have_zero_forbidden_imports(rel_path: str):

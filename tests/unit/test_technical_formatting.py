@@ -320,8 +320,14 @@ def test_backward_compatible_and_fail_open_on_missing_or_malformed_technical_rep
 
 
 def test_frontend_js_and_css_technical_contracts():
-    main_js = (ROOT / "web" / "main.js").read_text(encoding="utf-8")
-    style_css = (ROOT / "web" / "style.css").read_text(encoding="utf-8")
+    main_js = "\n".join(
+        (ROOT / "web" / "js" / name).read_text(encoding="utf-8")
+        for name in ("chart-levels.js", "chart-renderer.js", "analysis-charts.js", "analysis-cards.js")
+    )
+    style_css = "\n".join(
+        (ROOT / "web" / "styles" / name).read_text(encoding="utf-8")
+        for name in ("analysis-card-layout.css", "analysis-card-controls.css", "technical.css")
+    )
 
     # JS chart level overlay handlers
     assert "window.toggleChartLevels" in main_js

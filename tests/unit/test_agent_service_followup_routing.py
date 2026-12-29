@@ -1878,9 +1878,9 @@ def test_frontend_analyze_action_button_wiring_and_cache_busters():
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[2]
-    components_js = (root / "web" / "components.js").read_text(encoding="utf-8")
+    components_js = (root / "web" / "js" / "components" / "chat-interface.js").read_text(encoding="utf-8")
     index_html = (root / "web" / "index.html").read_text(encoding="utf-8")
-    style_css = (root / "web" / "style.css").read_text(encoding="utf-8")
+    style_css = (root / "web" / "styles" / "chat.css").read_text(encoding="utf-8")
 
     handle_start = components_js.index("handleChatResponse(data)")
     handle_end = components_js.index("stopProcessing()", handle_start)
