@@ -168,10 +168,16 @@ class PaperTradingEngine:
         *,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         shadow_rankers: Sequence[Ranker] = (),
+        min_return_30m: float = c.MIN_RETURN_30M,
+        strategy_version: str = c.STRATEGY_VERSION,
+        momentum_only_version: str = _MOMENTUM_ONLY_VERSION,
     ):
         self.repository = repository
         self.grace = timedelta(seconds=grace_seconds)
         self.shadow_rankers = tuple(shadow_rankers)
+        self.min_return_30m = float(min_return_30m)
+        self.strategy_version = strategy_version
+        self.momentum_only_version = momentum_only_version
         self.aggregator = MinuteTradeAggregator(
             on_bar=self._on_bar,
             on_trade=self.on_trade,
@@ -412,6 +418,7 @@ class PaperTradingEngine:
             portfolio=portfolio,
             shadow_rankers=self.shadow_rankers,
             use_vwap=use_vwap,
+            min_return_30m=self.min_return_30m,
         )
         orders = () if data_lost else decision.orders
         status, label, reason = describe_check(decision, data_lost, len(watchlist))
@@ -466,7 +473,9 @@ class PaperTradingEngine:
                 "watched": len(watchlist),
                 "breadth_above_vwap": decision.breadth_above_vwap,
                 "ranker_id": decision.ranker_id,
-                "strategy_version": c.STRATEGY_VERSION if use_vwap else _MOMENTUM_ONLY_VERSION,
+                "strategy_version": (
+                    self.strategy_version if use_vwap else self.momentum_only_version
+                ),
             },
             signals=signals,
             outcomes=outcomes,

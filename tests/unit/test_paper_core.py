@@ -117,14 +117,14 @@ def test_holidays_weekends_and_uncovered_years_have_no_session():
 
 def test_normal_and_early_close_session_times():
     normal = session_for(DAY)
-    assert (normal.last_entry_minute, normal.flatten_at) == (at(14, 0), at(15, 45))
+    assert (normal.last_entry_minute, normal.flatten_at) == (at(14, 45), at(15, 45))
     early = session_for(EARLY)
     assert early.early_close
     assert early.close_at == at(13, 0, EARLY)
-    assert early.last_entry_minute == at(11, 0, EARLY)
+    assert early.last_entry_minute == at(11, 45, EARLY)
     assert early.flatten_at == at(12, 45, EARLY)
-    assert is_entry_check_minute(at(11, 0, EARLY))
-    assert not is_entry_check_minute(at(11, 15, EARLY))
+    assert is_entry_check_minute(at(11, 45, EARLY))
+    assert not is_entry_check_minute(at(12, 0, EARLY))
     assert not is_regular_session_bar(at(13, 0, EARLY))
     assert session_for(EARLY).flatten_at == at(12, 45, EARLY)
     assert at(12, 44, EARLY) < session_for(EARLY).flatten_at
@@ -300,8 +300,8 @@ def test_close_must_be_clear_of_vwap():
     [
         (at(9, 59), "too_early"),
         (at(10, 7), "waiting_for_check"),
-        (at(14, 0), "entries_selected"),
-        (at(14, 1), "too_close_to_close"),
+        (at(14, 45), "entries_selected"),
+        (at(14, 46), "too_close_to_close"),
         (at(10, 0), "entries_selected"),
     ],
 )
@@ -310,7 +310,7 @@ def test_entry_times(label, status):
 
 
 def test_near_close_flag_and_holiday():
-    late = decide({"A": 0.012}, last=at(11, 15, EARLY))
+    late = decide({"A": 0.012}, last=at(12, 0, EARLY))
     assert "Blocked: too close to market close" in [f.message for f in signal(late, "A").flags]
     holiday = evaluate_entries(
         as_of=at(11, 1, date(2026, 12, 25)), watchlist={"A": "Tech"}, bars_by_symbol={},
@@ -384,19 +384,19 @@ def test_shadow_ranker_is_recorded_but_changes_nothing():
 
 
 def test_daily_entry_limit_and_one_entry_per_symbol():
-    rises = {"A": 0.016, "B": 0.014, "C": 0.012}
-    two = decide(rises)
-    assert symbols(two) == ["A", "B"]
-    assert "daily_entry_limit" in codes(two, "C")
-    one = decide(rises, entries_today=1, symbols_entered_today=frozenset({"A"}))
+    rises = {"A": 0.020, "B": 0.018, "C": 0.016, "D": 0.014, "E": 0.012, "F": 0.010}
+    five = decide(rises)
+    assert symbols(five) == ["A", "B", "C", "D", "E"]
+    assert "daily_entry_limit" in codes(five, "F")
+    one = decide(rises, entries_today=4, symbols_entered_today=frozenset({"A"}))
     assert symbols(one) == ["B"]
     assert "already_traded_today" in codes(one, "A")
-    none = decide(rises, entries_today=2)
+    none = decide(rises, entries_today=5)
     assert (none.status, none.orders) == ("no_entries", ())
 
 
 def test_pending_orders_reserve_slots_and_repeat_calls_do_not_duplicate():
-    rises = {"A": 0.016, "B": 0.014, "C": 0.012}
+    rises = {"A": 0.020, "B": 0.018, "C": 0.016, "D": 0.014, "E": 0.012, "F": 0.010}
     first = decide(rises)
     again = decide(rises, pending_entries=first.orders)
     assert again.orders == ()
@@ -404,11 +404,11 @@ def test_pending_orders_reserve_slots_and_repeat_calls_do_not_duplicate():
 
 def test_position_limit_loss_halts_and_automation():
     held = tuple(
-        Position(name, 0.5, 100.0, at(10, 0), sector=name) for name in ("X", "Y", "Z")
+        Position(name, 0.5, 100.0, at(10, 0), sector=name) for name in ("V", "W", "X", "Y", "Z")
     )
     full = decide({"A": 0.012}, positions=held)
     assert full.orders == ()
-    assert "Blocked: position limit reached (3)" in [f.message for f in signal(full, "A").flags]
+    assert "Blocked: position limit reached (5)" in [f.message for f in signal(full, "A").flags]
     for field, message in (
         ("daily_loss_halted", "Blocked: daily loss limit reached"),
         ("weekly_loss_halted", "Blocked: weekly loss limit reached"),
@@ -539,7 +539,7 @@ def test_size_at_fill_rechecks_guardrails_and_resizes():
 
     assert blocked(daily_loss_halted=True) == "daily_loss_limit"
     assert blocked(automation_enabled=False) == "automation_off"
-    assert blocked(entries_today=2) == "daily_entry_limit"
+    assert blocked(entries_today=5) == "daily_entry_limit"
     assert blocked(symbols_entered_today=frozenset({"A"})) == "already_traded_today"
     assert blocked(as_of=at(11, 5)) == "stale_data"
     assert isinstance(order, EntryOrder)

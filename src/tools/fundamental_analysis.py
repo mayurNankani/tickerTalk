@@ -44,8 +44,8 @@ class FundamentalAnalysis(AnalysisTool):
             # Extract fundamental metrics
             analysis_data = self._extract_metrics(info)
             
-            # Fetch news articles
-            analysis_data['news'] = self._fetch_news(stock)
+            # News is fetched via FinnhubNewsAdapter; skip yfinance's broken stock.news endpoint.
+            analysis_data['news'] = []
             
             return ToolResult(
                 status=ResultStatus.SUCCESS,

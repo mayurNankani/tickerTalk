@@ -1570,6 +1570,9 @@ class FormattingService:
             return ''
 
         period_defs = (
+            ("5m", "5m"),
+            ("15m", "15m"),
+            ("1h", "1h"),
             ("1d", "1D"),
             ("5d", "5D"),
             ("1mo", "1M"),

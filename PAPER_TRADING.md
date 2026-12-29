@@ -67,10 +67,10 @@ arguments or logs.
 
 ## Simulation assumptions
 
-- Fixed, dated 50-stock S&P-derived universe as of 2026-12-23; it is not an official index
-  constituent file. Only the 50 symbols in `core.paper_trading.universe.SEED_UNIVERSE` can be
+- Fixed, dated 30-stock high-volume S&P-derived universe as of 2026-12-28; it is not an official
+  index constituent file. Only the 30 symbols in `core.paper_trading.universe.SEED_UNIVERSE` can be
   active. Users may remove and later re-add any of those symbols; there are no arbitrary ticker
-  replacements. The active-watchlist cap remains 50.
+  replacements. The active-watchlist cap is 30.
 - On startup, existing active watchlist entries outside that fixed corpus are deactivated, and
   their pending buy orders are canceled. Their database rows and all historical bars, orders,
   fills, trades, and signals are retained. Existing open out-of-corpus positions remain monitored
@@ -95,8 +95,8 @@ arguments or logs.
   stop queues an exit immediately. An ordinary exit requires at least 60 minutes held
   and three consecutive closes at least 0.2% below session VWAP. Stop, loss-limit, removal,
   and scheduled flatten exits do not wait for the minimum hold. Entry checks start after
-  the 10:00 New York bar and end after the bar labelled two hours before the scheduled
-  close; flattening begins 15 minutes before close.
+  the 10:00 New York bar and end after the bar labelled 75 minutes before the scheduled
+  close (2:45 PM ET / 11:45 AM PT on regular days); flattening begins 15 minutes before close.
 - Fills require an observed trade after the decision. Buys expire after three minutes;
   exit orders remain pending. A combined spread-plus-slippage assumption of 25 basis
   points is applied adversely on each side; commission is zero. These are assumptions,
@@ -106,7 +106,7 @@ arguments or logs.
   the risk of unreliable simulation results. Lost updates still cancel pending buys, and
   stale-price, missing-data, and other entry checks remain in force. Re-enabling the halt
   on a day when data was lost blocks entries and cancels pending buys again.
-- At most three positions and two new entries per day, with one entry per symbol per day.
+- At most five positions and five new entries per day, with one entry per symbol per day.
   Fractional quantities are rounded down to four decimals and the minimum order is $25.
   Sizing targets 0.2% of equity in estimated stop risk per position and 1% across open
   positions, including assumed exit cost, subject to a 20% position cap and a 40% sector

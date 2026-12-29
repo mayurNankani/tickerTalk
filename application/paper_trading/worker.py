@@ -42,6 +42,7 @@ class PaperTradingWorker:
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         queue_size: int = QUEUE_SIZE,
         shadow_rankers: Sequence[Ranker] | None = None,
+        extra_engines: Sequence[PaperTradingEngine] = (),
     ):
         self.repository = repository
         resolved_shadow_rankers = (
@@ -51,6 +52,10 @@ class PaperTradingWorker:
             repository,
             grace_seconds=grace_seconds,
             shadow_rankers=resolved_shadow_rankers,
+        )
+        self.engines: tuple[PaperTradingEngine, ...] = (self.engine, *tuple(extra_engines))
+        self._repositories: tuple[PaperTradingRepository, ...] = tuple(
+            engine.repository for engine in self.engines
         )
         self.api_key = api_key
         self.owner = str(uuid.uuid4())
@@ -105,23 +110,31 @@ class PaperTradingWorker:
             lease_pause, self._lease_pause = self._lease_pause, None
         if lease_pause is not None:
             wall_delta_s, expired_by_s = lease_pause
-            self.engine.handle_pause(wall_delta_s=wall_delta_s, expired_by_s=expired_by_s)
+            for engine in self.engines:
+                engine.handle_pause(wall_delta_s=wall_delta_s, expired_by_s=expired_by_s)
         if self._overflowed.is_set():
             self._overflowed.clear()
             logger.error("Trade queue overflowed; some price updates were lost")
-            self.engine.data_lost()
+            for engine in self.engines:
+                engine.data_lost()
         for event in events:
             if event is _DISCONNECT:
-                self.engine.disconnected()
+                for engine in self.engines:
+                    engine.disconnected()
             else:
-                self.engine.handle_trade(*event)
+                for engine in self.engines:
+                    engine.handle_trade(*event)
         self._apply_status()
-        self.engine.tick()
+        for engine in self.engines:
+            engine.tick()
         if time.monotonic() - self._symbols_read_at >= SYMBOL_REFRESH_SECONDS:
             self._refresh_symbols()
 
     def _refresh_symbols(self) -> None:
-        self._symbols = tuple(self.repository.list_collection_symbols())
+        combined: set[str] = set()
+        for repo in self._repositories:
+            combined.update(repo.list_collection_symbols())
+        self._symbols = tuple(sorted(combined))
         self._symbols_read_at = time.monotonic()
 
     def _market_status(self) -> str:
@@ -136,11 +149,14 @@ class PaperTradingWorker:
             values, self._status = self._status, {}
         if values:
             values.setdefault("market_status", self._market_status())
-            self.repository.update_collector_status(**values)
+            for repo in self._repositories:
+                repo.update_collector_status(**values)
 
     def run(self) -> None:
         if not self.repository.acquire_lease(self.owner):
             raise RuntimeError("Another paper-trading collector owns the SQLite process lease.")
+        for extra_repo in self._repositories[1:]:
+            extra_repo.acquire_lease(self.owner)
         try:
             self.repository.start_worker_run(self.owner)
         except Exception:
@@ -165,14 +181,17 @@ class PaperTradingWorker:
         run_error = None
         try:
             heartbeat.start()
-            self.engine.start()
+            for engine in self.engines:
+                engine.start()
             self._refresh_symbols()
-            self.repository.update_collector_status(
-                collector_running=True,
-                connected=False,
-                error=None,
-                market_status=self._market_status(),
-            )
+            market_status = self._market_status()
+            for repo in self._repositories:
+                repo.update_collector_status(
+                    collector_running=True,
+                    connected=False,
+                    error=None,
+                    market_status=market_status,
+                )
             feed_thread.start()
             while not self._stop.is_set():
                 self.process_once(timeout=0.25)
@@ -198,14 +217,18 @@ class PaperTradingWorker:
             if not self._lease_failure:
                 self._apply_status()
             released = self.repository.release_lease(self.owner)
+            for extra_repo in self._repositories[1:]:
+                extra_repo.release_lease(self.owner)
             self.repository.finish_worker_run(self.owner, run_status, run_error)
             if released:
-                self.repository.update_collector_status(collector_running=False, connected=False)
+                for repo in self._repositories:
+                    repo.update_collector_status(collector_running=False, connected=False)
 
     def _fail_start(self, message: str, plain: str) -> None:
-        self.repository.update_collector_status(
-            collector_running=False, connected=False, error=plain
-        )
+        for repo in self._repositories:
+            repo.update_collector_status(
+                collector_running=False, connected=False, error=plain
+            )
         self.repository.finish_worker_run(self.owner, "failed", plain)
         self.repository.release_lease(self.owner)
         raise RuntimeError(message)
@@ -278,6 +301,11 @@ class PaperTradingWorker:
                 self.stop()
                 return
             if result.status == "renewed":
+                for extra_repo in self._repositories[1:]:
+                    try:
+                        extra_repo.renew_lease(self.owner)
+                    except sqlite3.Error:
+                        pass
                 last_wall = time.time()
                 last_mono = time.monotonic()
                 continue

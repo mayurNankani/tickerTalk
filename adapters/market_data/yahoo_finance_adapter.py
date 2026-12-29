@@ -29,29 +29,40 @@ class YahooFinanceAdapter(MarketDataAdapter):
         except Exception:
             return StockQuote(symbol=symbol.upper(), price=None, currency="USD", name=symbol.upper())
 
-    def get_price_history(self, symbol: str, period: str = "1mo") -> PriceHistory:
+    def get_price_history(self, symbol: str, period: str = "1d") -> PriceHistory:
         try:
             ticker = yf.Ticker(symbol)
-            # Interval selection for granularity (restore intraday detail for short periods)
-            interval_map = {
-                '1d': '5m',
-                '5d': '15m',
-                '1mo': '1d',
-                '3mo': '1d',
-                '6mo': '1d',
-                '1y': '1d',
-                '2y': '1d',
-                '5y': '1d',
+            # Short intraday rolling windows sliced from today's 1-minute bars
+            short_window_tail = {
+                '5m': 6,
+                '15m': 16,
+                '1h': 61,
             }
-            interval = interval_map.get(period, '1d')
-            # yfinance limits: intraday intervals require shorter periods; fall back if invalid
-            try:
-                hist = ticker.history(period=period, interval=interval)
-                if hist is None or hist.empty:
-                    # Fallback to default daily if granular request failed
+            if period in short_window_tail:
+                hist = ticker.history(period='1d', interval='1m')
+                if hist is not None and not hist.empty:
+                    hist = hist.tail(short_window_tail[period])
+            else:
+                # Interval selection for granularity (restore intraday detail for short periods)
+                interval_map = {
+                    '1d': '5m',
+                    '5d': '15m',
+                    '1mo': '1d',
+                    '3mo': '1d',
+                    '6mo': '1d',
+                    '1y': '1d',
+                    '2y': '1d',
+                    '5y': '1d',
+                }
+                interval = interval_map.get(period, '1d')
+                # yfinance limits: intraday intervals require shorter periods; fall back if invalid
+                try:
+                    hist = ticker.history(period=period, interval=interval)
+                    if hist is None or hist.empty:
+                        # Fallback to default daily if granular request failed
+                        hist = ticker.history(period=period)
+                except Exception:
                     hist = ticker.history(period=period)
-            except Exception:
-                hist = ticker.history(period=period)
             if hist is None or hist.empty:
                 return PriceHistory(symbol=symbol.upper(), candles=[])
             candles: List[Candle] = []
