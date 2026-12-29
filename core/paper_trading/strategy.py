@@ -111,9 +111,11 @@ class EntryDecision:
     shadow_scores: Mapping[str, Mapping[str, float]]  # ranker_id -> symbol -> score
 
 
-def passes_entry_filter(features: Features, *, use_vwap: bool = True) -> bool:
+def passes_entry_filter(
+    features: Features, *, use_vwap: bool = True, min_return_30m: float = c.MIN_RETURN_30M
+) -> bool:
     return (
-        features.return_30m >= c.MIN_RETURN_30M - c.EPSILON
+        features.return_30m >= min_return_30m - c.EPSILON
         and (
             not use_vwap
             or (
@@ -124,12 +126,18 @@ def passes_entry_filter(features: Features, *, use_vwap: bool = True) -> bool:
     )
 
 
-def _why(features: Features | None, problem: str | None, *, use_vwap: bool = True) -> str:
+def _why(
+    features: Features | None,
+    problem: str | None,
+    *,
+    use_vwap: bool = True,
+    min_return_30m: float = c.MIN_RETURN_30M,
+) -> str:
     if features is None:
         return _PROBLEM_TEXT.get(problem or "", "Not enough price data yet")
     change = f"30-minute change: {features.return_30m:+.2%}"
-    if features.return_30m < c.MIN_RETURN_30M - c.EPSILON:
-        change += f" (needs +{c.MIN_RETURN_30M:.2%})"
+    if features.return_30m < min_return_30m - c.EPSILON:
+        change += f" (needs +{min_return_30m:.2%})"
     if not use_vwap:
         return f"{change} · VWAP rules disabled today"
     if features.vwap is None:
@@ -194,6 +202,7 @@ def evaluate_entries(
     portfolio: PortfolioState,
     shadow_rankers: Sequence[Ranker] = (),
     use_vwap: bool = True,
+    min_return_30m: float = c.MIN_RETURN_30M,
 ) -> EntryDecision:
     """Signals for every active watchlist symbol and, at a check minute, the entries to place.
 
@@ -267,7 +276,9 @@ def evaluate_entries(
             symbol_codes.append("already_held")
         if symbol in portfolio.symbols_entered_today:
             symbol_codes.append("already_traded_today")
-        qualifies[symbol] = features is not None and passes_entry_filter(features, use_vwap=use_vwap)
+        qualifies[symbol] = features is not None and passes_entry_filter(
+            features, use_vwap=use_vwap, min_return_30m=min_return_30m
+        )
         if features is not None:
             if use_vwap and features.vwap_coverage < c.PARTIAL_VWAP_COVERAGE:
                 symbol_codes.append("partial_day_average")
@@ -360,7 +371,12 @@ def evaluate_entries(
             score=ranks[symbol].score if symbol in ranks else None,
             qualifies=qualifies[symbol],
             label=QUALIFIES if qualifies[symbol] else DOES_NOT_QUALIFY,
-            why=_why(results[symbol].features, results[symbol].problem, use_vwap=use_vwap),
+            why=_why(
+                results[symbol].features,
+                results[symbol].problem,
+                use_vwap=use_vwap,
+                min_return_30m=min_return_30m,
+            ),
             bar_at=last.isoformat(),
             flags=ordered_flags(codes[symbol]),
             features=results[symbol].features,

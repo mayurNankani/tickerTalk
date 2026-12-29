@@ -403,3 +403,29 @@ def test_catastrophic_fail_open_when_screener_and_fallback_both_raise(monkeypatc
     assert overview.most_active == []
     assert overview.movers == []
     assert overview.indices == []
+
+
+def test_fetch_screener_retries_once_on_transient_tls_error(monkeypatch):
+    adapter = YahooFinanceScreenerAdapter()
+    attempts = {"day_gainers": 0}
+
+    def flaky_screen(screener_id: str, count: int | None = None):
+        attempts[screener_id] = attempts.get(screener_id, 0) + 1
+        if screener_id == "day_gainers" and attempts[screener_id] == 1:
+            raise RuntimeError(
+                "Failed to perform, curl: (35) TLS connect error: OPENSSL_internal:invalid library"
+            )
+        return {
+            "quotes": [
+                _quote("G1", change_percent=6.0, change_absolute=6.0),
+                _quote("G2", change_percent=5.0, change_absolute=5.0),
+            ]
+        }
+
+    monkeypatch.setattr("adapters.market_data.yahoo_finance_screener_adapter.yf.screen", flaky_screen)
+    monkeypatch.setattr("adapters.market_data.yahoo_finance_screener_adapter.time.sleep", lambda _: None)
+
+    items = adapter._fetch_screener("day_gainers")
+
+    assert attempts["day_gainers"] == 2
+    assert [item.symbol for item in items] == ["G1", "G2"]

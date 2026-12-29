@@ -249,7 +249,7 @@ class StockRepository(IStockRepository):
                 continue
 
             # Include time component for intraday periods.
-            if period in ('1d', '5d'):
+            if period in ('5m', '15m', '1h', '1d', '5d'):
                 dates.append(candle.timestamp.strftime('%Y-%m-%d %H:%M'))
             else:
                 dates.append(candle.timestamp.strftime('%Y-%m-%d'))

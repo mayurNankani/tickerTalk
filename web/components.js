@@ -462,6 +462,34 @@ Alpine.data('themeToggle', () => ({
 // Market Overview Component
 // ===================================================================
 
+const MARKET_OVERVIEW_CACHE_KEY = 'tickertalk_market_overview_v1';
+const MARKET_OVERVIEW_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
+
+function readCachedMarketOverview() {
+    try {
+        const raw = localStorage.getItem(MARKET_OVERVIEW_CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.data || !parsed.savedAt) return null;
+        if (Date.now() - Number(parsed.savedAt) > MARKET_OVERVIEW_CACHE_MAX_AGE_MS) return null;
+        return parsed.data;
+    } catch (_) {
+        return null;
+    }
+}
+
+function writeCachedMarketOverview(data) {
+    try {
+        if (!data || typeof data !== 'object') return;
+        localStorage.setItem(
+            MARKET_OVERVIEW_CACHE_KEY,
+            JSON.stringify({ savedAt: Date.now(), data })
+        );
+    } catch (_) {
+        // ignore storage quota/privacy errors
+    }
+}
+
 Alpine.data('marketOverview', () => ({
     data: null,
     loading: false,
@@ -469,6 +497,12 @@ Alpine.data('marketOverview', () => ({
     activeMarketSection: null,
     
     async init() {
+        // Hydrate immediately from localStorage so the Live Session Summary
+        // renders on frame 1 without a blank pause, then refresh in background.
+        const cached = readCachedMarketOverview();
+        if (cached) {
+            this.applyMarketData(cached);
+        }
         await this.loadMarketData();
         
         // Auto-refresh every 5 minutes
@@ -483,31 +517,36 @@ Alpine.data('marketOverview', () => ({
             }
         });
     },
+
+    applyMarketData(payload) {
+        if (!payload) return;
+        this.data = payload;
+        if (this.activeMarketSection && !this.getSectionItems(this.activeMarketSection).length) {
+            this.activeMarketSection = null;
+        }
+        if (!this.activeMarketSection) {
+            if ((this.mostActive || []).length) {
+                this.activeMarketSection = 'most_active';
+            } else if ((this.gainers || []).length) {
+                this.activeMarketSection = 'gainers';
+            } else if ((this.movers || []).length) {
+                this.activeMarketSection = 'movers';
+            } else if ((this.losers || []).length) {
+                this.activeMarketSection = 'losers';
+            }
+        }
+    },
     
     async loadMarketData() {
         this.loading = true;
         try {
-            this.data = await fetchMarketOverview();
-            // If the previously selected section is no longer available, clear it
-            if (this.activeMarketSection && !this.getSectionItems(this.activeMarketSection).length) {
-                this.activeMarketSection = null;
-            }
-            // If no section is selected, default to the most informative one
-            if (!this.activeMarketSection) {
-                if ((this.mostActive || []).length) {
-                    this.activeMarketSection = 'most_active';
-                } else if ((this.gainers || []).length) {
-                    this.activeMarketSection = 'gainers';
-                } else if ((this.movers || []).length) {
-                    this.activeMarketSection = 'movers';
-                } else if ((this.losers || []).length) {
-                    this.activeMarketSection = 'losers';
-                }
+            const fresh = await fetchMarketOverview();
+            if (fresh) {
+                this.applyMarketData(fresh);
+                writeCachedMarketOverview(fresh);
             }
         } catch (err) {
             console.error('Error loading market overview:', err);
-            this.data = null;
-            this.activeMarketSection = null;
         } finally {
             this.loading = false;
         }

@@ -1,9 +1,9 @@
 """Dated, fixed S&P-derived starter universe; this is not an official index file."""
 
-UNIVERSE_AS_OF = "2026-12-23"
-UNIVERSE_SOURCE = "S&P 500-derived starter list; selected mega/large-cap symbols"
+UNIVERSE_AS_OF = "2026-12-28"
+UNIVERSE_SOURCE = "S&P 500-derived starter list; selected high-volume mega/large-cap symbols"
 
-# A capped, liquid starter cohort with sector labels for portfolio constraints.
+# A capped, high-volume liquid starter cohort with sector labels for portfolio constraints.
 SEED_UNIVERSE = {
     "AAPL": "Information Technology",
     "MSFT": "Information Technology",
@@ -13,48 +13,28 @@ SEED_UNIVERSE = {
     "CRM": "Information Technology",
     "CSCO": "Information Technology",
     "AMD": "Information Technology",
-    "ADBE": "Information Technology",
-    "ACN": "Information Technology",
     "AMZN": "Consumer Discretionary",
     "TSLA": "Consumer Discretionary",
-    "HD": "Consumer Discretionary",
-    "MCD": "Consumer Discretionary",
     "NKE": "Consumer Discretionary",
-    "LOW": "Consumer Discretionary",
-    "BKNG": "Consumer Discretionary",
-    "COST": "Consumer Staples",
     "WMT": "Consumer Staples",
     "KO": "Consumer Staples",
     "PEP": "Consumer Staples",
     "PG": "Consumer Staples",
-    "PM": "Consumer Staples",
     "LLY": "Health Care",
     "UNH": "Health Care",
     "JNJ": "Health Care",
-    "ABBV": "Health Care",
-    "MRK": "Health Care",
     "PFE": "Health Care",
-    "ISRG": "Health Care",
     "JPM": "Financials",
-    "BRK.B": "Financials",
     "V": "Financials",
-    "MA": "Financials",
     "BAC": "Financials",
     "WFC": "Financials",
-    "GS": "Financials",
     "XOM": "Energy",
     "CVX": "Energy",
     "COP": "Energy",
     "CAT": "Industrials",
-    "GE": "Industrials",
-    "HON": "Industrials",
-    "UNP": "Industrials",
-    "RTX": "Industrials",
-    "LIN": "Materials",
-    "PLD": "Real Estate",
     "NEE": "Utilities",
     "DIS": "Communication Services",
     "META": "Communication Services",
 }
 
-MAX_SYMBOLS = 50
+MAX_SYMBOLS = 30

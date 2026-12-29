@@ -4,6 +4,7 @@ from typing import List
 from datetime import datetime
 import logging
 import math
+import time
 import yfinance as yf
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from core.models.market import MarketListItem, MarketOverview
@@ -28,9 +29,16 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
         "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "BRK-B", "AVGO", "TSM",
     ]
 
+    INDEX_NAMES = {
+        "^GSPC": "S&P 500",
+        "^IXIC": "NASDAQ Composite",
+        "^DJI": "Dow Jones",
+        "^RUT": "Russell 2000",
+    }
+
     def __init__(self):
         self.logger = logger
-        self.request_timeout = 20  # seconds per request
+        self.request_timeout = 10  # seconds per request
 
     @staticmethod
     def _to_float(value: object) -> float | None:
@@ -113,7 +121,21 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
 
     def _fetch_screener(self, screener_id: str) -> List[MarketListItem]:
         """Fetch and normalize a predefined Yahoo Finance market screener."""
-        result = yf.screen(screener_id, count=self.SCREENER_COUNT)
+        result = None
+        for attempt in range(2):
+            try:
+                result = yf.screen(screener_id, count=self.SCREENER_COUNT)
+                break
+            except Exception as exc:
+                err_text = str(exc).lower()
+                is_transient_tls = any(token in err_text for token in ("curl:", "tls", "ssl", "openssl"))
+                if attempt == 0 and is_transient_tls:
+                    self.logger.info(
+                        "Transient TLS error fetching %s; retrying once: %s", screener_id, exc
+                    )
+                    time.sleep(0.2)
+                    continue
+                raise
         if not isinstance(result, dict):
             return []
         quotes = result.get("quotes", [])
@@ -136,21 +158,20 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
             MarketOverview with all five sections (fails open on individual failures).
         """
         try:
-            with ThreadPoolExecutor(max_workers=4) as executor:
-                futures = {
-                    'gainers': executor.submit(self._fetch_screener, 'day_gainers'),
-                    'losers': executor.submit(self._fetch_screener, 'day_losers'),
-                    'most_active': executor.submit(self._fetch_screener, 'most_actives'),
-                    'indices': executor.submit(self._get_indices),
-                }
-
-                raw_results = {}
-                for key, future in futures.items():
-                    try:
-                        raw_results[key] = future.result(timeout=self.request_timeout)
-                    except (FuturesTimeoutError, Exception) as e:
-                        self.logger.warning(f"Timeout/error fetching {key}: {e}")
-                        raw_results[key] = []
+            # Run sequentially on yfinance's shared curl_cffi session; concurrent threads
+            # sharing one curl_cffi/BoringSSL handle cause curl (35)/(56) TLS stalls on macOS.
+            raw_results: dict[str, List[MarketListItem]] = {}
+            for key, fn in (
+                ('gainers', lambda: self._fetch_screener('day_gainers')),
+                ('losers', lambda: self._fetch_screener('day_losers')),
+                ('most_active', lambda: self._fetch_screener('most_actives')),
+                ('indices', self._get_indices),
+            ):
+                try:
+                    raw_results[key] = fn()
+                except Exception as e:
+                    self.logger.warning(f"Timeout/error fetching {key}: {e}")
+                    raw_results[key] = []
 
             raw_gainers = raw_results.get('gainers', [])
             raw_losers = raw_results.get('losers', [])
@@ -253,7 +274,7 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
                 market_cap = None
                 week_52_high = None
                 week_52_low = None
-                name = symbol
+                name = self.INDEX_NAMES.get(symbol, symbol)
 
                 try:
                     fi = getattr(ticker, 'fast_info', {}) or {}
@@ -277,17 +298,18 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
                 except Exception:
                     pass
 
-                try:
-                    info = getattr(ticker, 'info', {}) or {}
-                    name = (
-                        info.get('shortName')
-                        or info.get('longName')
-                        or info.get('displayName')
-                        or info.get('name')
-                        or name
-                    )
-                except Exception:
-                    pass
+                if symbol not in self.INDEX_NAMES:
+                    try:
+                        info = getattr(ticker, 'info', {}) or {}
+                        name = (
+                            info.get('shortName')
+                            or info.get('longName')
+                            or info.get('displayName')
+                            or info.get('name')
+                            or name
+                        )
+                    except Exception:
+                        pass
 
                 if price is None:
                     try:
@@ -449,7 +471,50 @@ class YahooFinanceScreenerAdapter(MarketScreenerAdapter):
         return items
     
     def _get_indices(self) -> List[MarketListItem]:
-        """Fetch major market indices (faster than screeners)."""
-        indices_symbols = ['^GSPC', '^IXIC', '^DJI', '^RUT']  # Reduced set for speed
-        return self._fetch_snapshots(indices_symbols)
+        """Fetch major market indices via lightweight 5d chart history (avoids slow FastInfo/shares lookups)."""
+        indices_symbols = ['^GSPC', '^IXIC', '^DJI', '^RUT']
+        items: List[MarketListItem] = []
+
+        def _fetch_index(symbol: str) -> MarketListItem | None:
+            try:
+                hist = yf.Ticker(symbol).history(period="5d", interval="1d")
+                if hist is None or hist.empty or 'Close' not in hist:
+                    return None
+                closes = hist['Close'].dropna()
+                if closes.empty:
+                    return None
+                price = float(closes.iloc[-1])
+                if not math.isfinite(price) or price <= 0:
+                    return None
+                prev_close = float(closes.iloc[-2]) if len(closes) >= 2 else None
+                if prev_close is not None and (not math.isfinite(prev_close) or prev_close <= 0):
+                    prev_close = None
+                change_abs = (price - prev_close) if prev_close is not None else None
+                change_pct = ((price - prev_close) / prev_close) * 100.0 if prev_close is not None else 0.0
+                volume = None
+                if 'Volume' in hist:
+                    vols = hist['Volume'].dropna()
+                    if not vols.empty:
+                        v = float(vols.iloc[-1])
+                        if math.isfinite(v) and v >= 0:
+                            volume = v
+                return MarketListItem(
+                    symbol=symbol,
+                    name=self.INDEX_NAMES.get(symbol, symbol),
+                    price=price,
+                    currency="USD",
+                    change_percent=change_pct,
+                    change_absolute=change_abs,
+                    volume=volume,
+                )
+            except Exception as exc:
+                self.logger.warning("Error fetching index %s: %s", symbol, exc)
+                return None
+
+        for sym in indices_symbols:
+            item = _fetch_index(sym)
+            if item is not None:
+                items.append(item)
+
+        return items
 

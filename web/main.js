@@ -586,6 +586,9 @@
         }
 
         const PERIOD_LABELS = {
+            '5m': '5m',
+            '15m': '15m',
+            '1h': '1h',
             '1d': '1D',
             '5d': '5D',
             '1mo': '1M',
@@ -1292,7 +1295,7 @@
                                     : value;
                                 if (typeof raw !== 'string') return raw;
                                 const parts = raw.trim().split(' ');
-                                if (period === '1d' && parts.length > 1) {
+                                if (['5m', '15m', '1h', '1d'].includes(period) && parts.length > 1) {
                                     return parts[1];
                                 }
                                 const m = parts[0].match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -1426,7 +1429,7 @@
     const API = '/api/paper-trading';
     const POLL_INTERVAL_MS = 30000;
     const els = Object.fromEntries([
-        'paperMode', 'paperAutomation', 'paperEntryStatus', 'paperVwapOverride', 'paperError', 'paperLoading', 'paperContent',
+        'paperMode', 'paperAutomation', 'paperEntryStatus', 'paperVwapOverride', 'paperProfileBar', 'paperProfileMeta', 'paperError', 'paperLoading', 'paperContent',
         'paperCash', 'paperEquity', 'paperRealized', 'paperUnrealized', 'paperStartingCash',
         'paperCollector', 'paperFeed', 'paperProvider', 'paperEntitlement',
         'paperLastBar', 'paperLastTrade', 'paperLastPaperTrade', 'paperMarket', 'paperGaps', 'paperStale',
@@ -1447,24 +1450,62 @@
         'paperSignalSearch', 'paperSignalsShowAll', 'paperWatchSearch',
         'paperWatchCount', 'paperWatchForm', 'paperSymbol', 'paperSymbolOptions', 'paperAddSymbol',
         'paperWatchMessage', 'paperWatchlist', 'paperPositions', 'paperSignals',
-        'paperTrades', 'paperMethodologyDetails', 'paperUpdated'
+        'paperTrades', 'paperMethodologyDetails', 'paperUpdated',
+        'paperAnalysisModal', 'paperAnalysisModalTitle', 'paperAnalysisModalClose', 'paperAnalysisModalBody'
     ].map(id => [id, document.getElementById(id)]));
     let latestDashboard = null;
     let requestInFlight = false;
     let actionInFlight = false;
     let refreshTimer = null;
 
+    const PROFILE_STORAGE_KEY = 'tickertalk_paper_profile_v1';
+    const VALID_PROFILES = ['025', '050', '075'];
+    const loadSavedProfile = () => {
+        try {
+            if (typeof localStorage === 'undefined') return '075';
+            const saved = localStorage.getItem(PROFILE_STORAGE_KEY);
+            return VALID_PROFILES.includes(saved) ? saved : '075';
+        } catch (_) {
+            return '075';
+        }
+    };
+    const saveProfile = profileId => {
+        try {
+            if (typeof localStorage !== 'undefined' && VALID_PROFILES.includes(profileId)) {
+                localStorage.setItem(PROFILE_STORAGE_KEY, profileId);
+            }
+        } catch (_) {
+            // ignore storage errors
+        }
+    };
+
     const uiState = {
+        profile: loadSavedProfile(), // '025' | '050' | '075'
         activeTab: 'signals',       // 'signals' | 'watchlist'
         signalFilter: 'top10',      // 'top10' | 'qualifying' | 'blocked' | 'all'
         signalSearch: '',
         watchFilter: 'all',         // 'all' | 'active' | 'inactive' | 'legacy'
         watchSearch: '',
+        expandedSignalSymbol: null,
+        expandedWatchSymbol: null,
+        expandedChartPeriod: '1d',
         cohortUserToggled: false,
         cohortOpen: false,
         feedMetaUserToggled: false,
-        feedMetaOpen: false
+        feedMetaOpen: true
     };
+    const inlineCharts = new Map();
+    const inlinePriceCache = new Map();
+    const INLINE_CHART_PERIODS = [
+        { id: '5m', label: '5m' },
+        { id: '15m', label: '15m' },
+        { id: '1h', label: '1h' },
+        { id: '1d', label: '1D' },
+        { id: '5d', label: '5D' },
+        { id: '1mo', label: '1M' },
+        { id: '3mo', label: '3M' },
+        { id: '1y', label: '1Y' }
+    ];
     const pendingDisclosureSync = new WeakMap();
 
     const number = value => value === null || value === undefined || value === '' || !Number.isFinite(Number(value))
@@ -1510,6 +1551,13 @@
             element.classList.toggle('is-negative', amount !== null && amount < 0);
         }
     };
+    const apiUrl = (path = '') => {
+        const base = path ? `${API}/${path}` : API;
+        return uiState.profile && uiState.profile !== '075'
+            ? `${base}?profile=${encodeURIComponent(uiState.profile)}`
+            : base;
+    };
+
     const setError = message => {
         if (!els.paperError) return;
         els.paperError.textContent = message ? readableText(message) : '';
@@ -1640,6 +1688,225 @@
             : [];
     }
 
+    function destroyInlineChart(slotKey) {
+        const existing = inlineCharts.get(slotKey);
+        if (existing && typeof existing.destroy === 'function') {
+            existing.destroy();
+        }
+        inlineCharts.delete(slotKey);
+    }
+
+    function openAnalysisModal(symbol) {
+        if (!symbol || !els.paperAnalysisModal || !els.paperAnalysisModalBody) return;
+        const ticker = String(symbol).trim().toUpperCase();
+        setText(els.paperAnalysisModalTitle, `Stock Analysis · ${ticker}`);
+        els.paperAnalysisModalBody.innerHTML = `<p class="paper-analysis-modal-loading">Running full analysis for ${ticker}…</p>`;
+        els.paperAnalysisModal.hidden = false;
+
+        fetch(`/api/stock-analysis?ticker=${encodeURIComponent(ticker)}`, {
+            headers: { Accept: 'application/json' }
+        })
+            .then(async response => {
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok || !payload.html) {
+                    throw new Error(payload.error || `Analysis failed (HTTP ${response.status}).`);
+                }
+                if (els.paperAnalysisModal.hidden) return;
+                els.paperAnalysisModalBody.innerHTML = payload.html;
+                if (typeof window.initAnalysisCards === 'function') {
+                    window.initAnalysisCards(els.paperAnalysisModalBody);
+                }
+            })
+            .catch(err => {
+                if (els.paperAnalysisModal.hidden) return;
+                els.paperAnalysisModalBody.innerHTML = `<p class="paper-analysis-modal-error">${err.message || 'Unable to load analysis.'}</p>`;
+            });
+    }
+
+    function closeAnalysisModal() {
+        if (!els.paperAnalysisModal) return;
+        els.paperAnalysisModal.hidden = true;
+        if (els.paperAnalysisModalBody) els.paperAnalysisModalBody.innerHTML = '';
+    }
+
+    async function loadInlinePriceChart(slotKey, symbol, period, canvas, statusEl) {
+        const ticker = String(symbol).trim().toUpperCase();
+        const cacheKey = `${ticker}:${period}`;
+        const cached = inlinePriceCache.get(cacheKey);
+        let data = (cached && Date.now() - cached.ts < 60_000) ? cached.data : null;
+
+        if (!data) {
+            if (statusEl) {
+                statusEl.textContent = `Loading ${ticker} (${period.toUpperCase()}) price history…`;
+                statusEl.hidden = false;
+            }
+            try {
+                const response = await fetch(
+                    `/api/price-history?ticker=${encodeURIComponent(ticker)}&period=${encodeURIComponent(period)}`,
+                    { headers: { Accept: 'application/json' } }
+                );
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                data = await response.json();
+                if (data && Array.isArray(data.prices) && data.prices.length) {
+                    inlinePriceCache.set(cacheKey, { ts: Date.now(), data });
+                }
+            } catch (err) {
+                if (statusEl) {
+                    statusEl.textContent = `Could not load ${ticker} chart (${err.message || 'network error'}).`;
+                    statusEl.hidden = false;
+                }
+                return;
+            }
+        }
+
+        if (!data || !Array.isArray(data.prices) || data.prices.length === 0) {
+            if (statusEl) {
+                statusEl.textContent = `No price history available for ${ticker} (${period.toUpperCase()}).`;
+                statusEl.hidden = false;
+            }
+            return;
+        }
+        if (statusEl) statusEl.hidden = true;
+        if (typeof Chart === 'undefined' || !canvas || typeof canvas.getContext !== 'function') return;
+
+        destroyInlineChart(slotKey);
+        const prices = data.prices.map(Number);
+        const dates = Array.isArray(data.dates) ? data.dates : prices.map((_, idx) => String(idx + 1));
+        const isUp = prices[prices.length - 1] >= prices[0];
+        const lineColor = isUp ? '#10b981' : '#ef4444';
+        const fillColor = isUp ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)';
+        const ctx = canvas.getContext('2d');
+        const chart = new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: dates,
+                datasets: [{
+                    label: ticker,
+                    data: prices,
+                    borderColor: lineColor,
+                    backgroundColor: fillColor,
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    pointHoverRadius: 4,
+                    fill: true,
+                    tension: 0.15
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                plugins: {
+                    legend: { display: false },
+                    tooltip: {
+                        callbacks: {
+                            label: ctxItem => `$${Number(ctxItem.parsed.y).toFixed(2)}`
+                        }
+                    }
+                },
+                scales: {
+                    x: {
+                        ticks: { maxTicksLimit: 6, color: '#9ca3af', font: { size: 11 } },
+                        grid: { display: false }
+                    },
+                    y: {
+                        ticks: {
+                            color: '#9ca3af',
+                            font: { size: 11 },
+                            callback: val => `$${Number(val).toFixed(2)}`
+                        },
+                        grid: { color: 'rgba(148, 163, 184, 0.12)' }
+                    }
+                }
+            }
+        });
+        inlineCharts.set(slotKey, chart);
+    }
+
+    function buildExpandedChartRow(slotKey, symbol, colSpan, onCollapse) {
+        const ticker = String(symbol).trim().toUpperCase();
+        const chartRow = document.createElement('tr');
+        chartRow.className = 'paper-chart-row';
+        const td = document.createElement('td');
+        td.colSpan = colSpan;
+
+        const wrap = document.createElement('div');
+        wrap.className = 'paper-inline-chart';
+
+        const header = document.createElement('div');
+        header.className = 'paper-inline-chart-header';
+
+        const title = document.createElement('span');
+        title.className = 'paper-inline-chart-title';
+        title.textContent = `${ticker} · Price Chart`;
+        header.appendChild(title);
+
+        const actions = document.createElement('div');
+        actions.className = 'paper-inline-chart-actions';
+
+        const periodGroup = document.createElement('div');
+        periodGroup.className = 'paper-chip-group';
+
+        const statusEl = document.createElement('div');
+        statusEl.className = 'paper-inline-chart-status';
+        statusEl.textContent = `Loading ${ticker} chart…`;
+
+        const canvasWrap = document.createElement('div');
+        canvasWrap.className = 'paper-inline-chart-canvas-wrap';
+        const canvas = document.createElement('canvas');
+        canvasWrap.appendChild(canvas);
+
+        INLINE_CHART_PERIODS.forEach(p => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `paper-chip${uiState.expandedChartPeriod === p.id ? ' is-active' : ''}`;
+            btn.textContent = p.label;
+            btn.setAttribute('aria-pressed', String(uiState.expandedChartPeriod === p.id));
+            btn.addEventListener('click', evt => {
+                if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+                uiState.expandedChartPeriod = p.id;
+                periodGroup.querySelectorAll('.paper-chip').forEach(chip => {
+                    const active = chip === btn;
+                    chip.classList.toggle('is-active', active);
+                    chip.setAttribute('aria-pressed', String(active));
+                });
+                loadInlinePriceChart(slotKey, ticker, p.id, canvas, statusEl);
+            });
+            periodGroup.appendChild(btn);
+        });
+        actions.appendChild(periodGroup);
+
+        const analyzeBtn = document.createElement('button');
+        analyzeBtn.type = 'button';
+        analyzeBtn.className = 'paper-button paper-button-primary paper-button-small';
+        analyzeBtn.textContent = `Analyze ${ticker}`;
+        analyzeBtn.addEventListener('click', evt => {
+            if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+            openAnalysisModal(ticker);
+        });
+        actions.appendChild(analyzeBtn);
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'paper-button paper-button-small';
+        closeBtn.textContent = 'Hide chart';
+        closeBtn.addEventListener('click', evt => {
+            if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+            onCollapse();
+        });
+        actions.appendChild(closeBtn);
+
+        header.appendChild(actions);
+        wrap.appendChild(header);
+        wrap.appendChild(statusEl);
+        wrap.appendChild(canvasWrap);
+        td.appendChild(wrap);
+        chartRow.appendChild(td);
+
+        loadInlinePriceChart(slotKey, ticker, uiState.expandedChartPeriod, canvas, statusEl);
+        return chartRow;
+    }
+
     function renderSignalsSection(rankedSignals) {
         const totalCount = rankedSignals.length;
         const qualifyingCount = rankedSignals.filter(isQualifyingSignal).length;
@@ -1668,7 +1935,18 @@
         }
 
         const emptyText = totalCount === 0 ? 'No signals available.' : 'No signals match the current filter.';
+        destroyInlineChart('signals');
         fillRows(els.paperSignals, filtered, emptyText, 7, (row, item) => {
+            const sym = String(item.symbol || '').toUpperCase();
+            const isExpanded = Boolean(sym) && uiState.expandedSignalSymbol === sym;
+            row.className = `paper-row-clickable${isExpanded ? ' is-expanded' : ''}`;
+            row.addEventListener('click', evt => {
+                if (evt && evt.target && typeof evt.target.closest === 'function' && evt.target.closest('button, a')) {
+                    return;
+                }
+                uiState.expandedSignalSymbol = uiState.expandedSignalSymbol === sym ? null : sym;
+                renderSignalsSection(getRankedSignals(latestDashboard));
+            });
             cell(row, item.rank);
             cell(row, item.symbol);
             cell(row, item.score);
@@ -1677,6 +1955,21 @@
             cell(row, item.why);
             cell(row, timestamp(item.bar_at));
         });
+        if (uiState.expandedSignalSymbol && els.paperSignals) {
+            const idx = filtered.findIndex(item => String(item.symbol || '').toUpperCase() === uiState.expandedSignalSymbol);
+            if (idx !== -1 && els.paperSignals.children[idx]) {
+                const chartRow = buildExpandedChartRow('signals', uiState.expandedSignalSymbol, 7, () => {
+                    uiState.expandedSignalSymbol = null;
+                    renderSignalsSection(getRankedSignals(latestDashboard));
+                });
+                const targetRow = els.paperSignals.children[idx];
+                if (targetRow.nextSibling) {
+                    els.paperSignals.insertBefore(chartRow, targetRow.nextSibling);
+                } else {
+                    els.paperSignals.appendChild(chartRow);
+                }
+            }
+        }
 
         if (els.paperSignalsShowAll) {
             const showButton = uiState.signalFilter === 'top10' && !query && totalCount > 10;
@@ -1693,8 +1986,8 @@
         const inactiveCount = list.filter(item => item && item.active === false).length;
         const legacyCount = list.filter(item => item && isOutsideUniverse(item)).length;
 
-        setText(els.paperWatchCount, `${count} / 50 active`);
-        setText(els.paperWatchTabCount, `${count}/50`);
+        setText(els.paperWatchCount, `${count} / 30 active`);
+        setText(els.paperWatchTabCount, `${count}/30`);
         if (els.paperWatchAnomalyPill) {
             const anomalyParts = [];
             if (inactiveCount > 0) anomalyParts.push(`${inactiveCount} inactive`);
@@ -1713,7 +2006,7 @@
             });
         }
         if (els.paperAddSymbol) {
-            els.paperAddSymbol.disabled = actionInFlight || count >= 50 || symbolOptions.length === 0;
+            els.paperAddSymbol.disabled = actionInFlight || count >= 30 || symbolOptions.length === 0;
         }
 
         syncFilterChips('[data-watch-filter]', 'data-watch-filter', uiState.watchFilter);
@@ -1735,7 +2028,18 @@
         }
 
         const emptyText = list.length === 0 ? 'No symbols in the watchlist.' : 'No watchlist symbols match the current filter.';
+        destroyInlineChart('watchlist');
         fillRows(els.paperWatchlist, filtered, emptyText, 6, (row, item) => {
+            const sym = String(item.symbol || '').toUpperCase();
+            const isExpanded = Boolean(sym) && uiState.expandedWatchSymbol === sym;
+            row.className = `paper-row-clickable${isExpanded ? ' is-expanded' : ''}`;
+            row.addEventListener('click', evt => {
+                if (evt && evt.target && typeof evt.target.closest === 'function' && evt.target.closest('button, a')) {
+                    return;
+                }
+                uiState.expandedWatchSymbol = uiState.expandedWatchSymbol === sym ? null : sym;
+                renderWatchlistSection(latestDashboard?.watchlist || []);
+            });
             cell(row, item.symbol);
             cell(row, money(item.last_price));
             cell(row, timestamp(item.last_bar_at));
@@ -1758,11 +2062,29 @@
                 remove.textContent = `Remove ${display(item.symbol)}`;
                 remove.setAttribute('aria-label', `Remove ${display(item.symbol)} from watchlist`);
                 remove.disabled = actionInFlight;
-                remove.addEventListener('click', () => changeWatchlist(item.symbol, 'remove'));
+                remove.addEventListener('click', evt => {
+                    if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+                    changeWatchlist(item.symbol, 'remove');
+                });
                 actionCell.appendChild(remove);
             }
             row.appendChild(actionCell);
         });
+        if (uiState.expandedWatchSymbol && els.paperWatchlist) {
+            const idx = filtered.findIndex(item => String(item.symbol || '').toUpperCase() === uiState.expandedWatchSymbol);
+            if (idx !== -1 && els.paperWatchlist.children[idx]) {
+                const chartRow = buildExpandedChartRow('watchlist', uiState.expandedWatchSymbol, 6, () => {
+                    uiState.expandedWatchSymbol = null;
+                    renderWatchlistSection(latestDashboard?.watchlist || []);
+                });
+                const targetRow = els.paperWatchlist.children[idx];
+                if (targetRow.nextSibling) {
+                    els.paperWatchlist.insertBefore(chartRow, targetRow.nextSibling);
+                } else {
+                    els.paperWatchlist.appendChild(chartRow);
+                }
+            }
+        }
     }
 
     function renderGuardrailPeriod(elements, period, expectedLimit) {
@@ -1851,9 +2173,16 @@
             setText(els.paperEntryStatus, 'Automatic paper buys are enabled and the feed is connected. Trades still require an open market and qualifying data.');
         }
 
+        const startingCash = number(account.starting_cash ?? 1000);
         setMoney(els.paperCash, account.cash);
         setMoney(els.paperEquity, account.equity);
         setMoney(els.paperRealized, account.realized_pnl);
+        const realizedAmt = number(account.realized_pnl);
+        if (els.paperRealized && realizedAmt !== null && startingCash !== null && startingCash > 0) {
+            const pct = (realizedAmt / startingCash) * 100;
+            const sign = pct > 0 ? '+' : '';
+            setText(els.paperRealized, `${money(realizedAmt)} (${sign}${pct.toFixed(2)}%)`);
+        }
         setMoney(els.paperUnrealized, account.unrealized_pnl);
         setMoney(els.paperStartingCash, account.starting_cash ?? 1000);
 
@@ -1878,7 +2207,7 @@
             els.paperDataError.hidden = !feed.error;
         }
         const hasFeedIssue = Boolean(feed.error) || feed.connected === false || feed.collector_running === false || stale.length > 0;
-        syncDisclosure(els.paperFeedMetaDetails, hasFeedIssue, uiState.feedMetaUserToggled, uiState.feedMetaOpen);
+        syncDisclosure(els.paperFeedMetaDetails, true, uiState.feedMetaUserToggled, uiState.feedMetaOpen);
 
         setText(els.paperPhase, display(evaluation.phase));
         setText(els.paperDays, display(evaluation.days_collected));
@@ -2036,6 +2365,13 @@
         });
 
         setText(els.paperUpdated, `Dashboard refreshed ${new Date().toLocaleTimeString()}. Updates every 30 seconds.`);
+        syncFilterChips('[data-paper-profile]', 'data-paper-profile', uiState.profile);
+        if (data.profile && els.paperProfileMeta) {
+            setText(
+                els.paperProfileMeta,
+                `${data.profile.label} · ${data.profile.strategy_version} · independent $1,000 account`
+            );
+        }
         if (els.paperContent) els.paperContent.hidden = false;
         if (els.paperLoading) els.paperLoading.hidden = true;
         setError('');
@@ -2045,7 +2381,7 @@
         if (requestInFlight || document.hidden) return;
         requestInFlight = true;
         try {
-            const response = await fetch(API, {
+            const response = await fetch(apiUrl(), {
                 headers: { Accept: 'application/json' },
                 cache: 'no-store'
             });
@@ -2076,7 +2412,7 @@
         actionInFlight = true;
         if (latestDashboard) render(latestDashboard);
         try {
-            const response = await fetch(`${API}/${path}`, {
+            const response = await fetch(apiUrl(path), {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
                 body: JSON.stringify(body)
@@ -2132,6 +2468,32 @@
             else if (event.key === 'End') nextIdx = tabButtons.length - 1;
             const nextBtn = tabButtons[nextIdx];
             if (nextBtn) setActiveTab(nextBtn.getAttribute('data-paper-tab'), true);
+        });
+    });
+
+    if (els.paperAnalysisModalClose) {
+        els.paperAnalysisModalClose.addEventListener('click', closeAnalysisModal);
+    }
+    if (els.paperAnalysisModal) {
+        els.paperAnalysisModal.addEventListener('click', evt => {
+            if (evt && evt.target === els.paperAnalysisModal) closeAnalysisModal();
+        });
+    }
+    document.addEventListener('keydown', evt => {
+        if (evt && evt.key === 'Escape' && els.paperAnalysisModal && !els.paperAnalysisModal.hidden) {
+            closeAnalysisModal();
+        }
+    });
+
+    syncFilterChips('[data-paper-profile]', 'data-paper-profile', uiState.profile);
+    root.querySelectorAll('[data-paper-profile]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const nextProfile = btn.getAttribute('data-paper-profile') || '075';
+            if (nextProfile === uiState.profile) return;
+            uiState.profile = nextProfile;
+            saveProfile(uiState.profile);
+            syncFilterChips('[data-paper-profile]', 'data-paper-profile', uiState.profile);
+            fetchDashboard();
         });
     });
 
@@ -2232,8 +2594,8 @@
                 els.paperSymbol.focus();
                 return;
             }
-            if (activeCount(watchlist) >= 50) {
-                setText(els.paperWatchMessage, 'The watchlist is at its 50-symbol maximum.');
+            if (activeCount(watchlist) >= 30) {
+                setText(els.paperWatchMessage, 'The watchlist is at its 30-symbol maximum.');
                 return;
             }
             if (watchlist.some(item => item.active !== false && String(item.symbol).toUpperCase() === symbol)) {

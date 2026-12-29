@@ -68,6 +68,8 @@ def test_price_chart_ignores_non_finite_prices():
     assert '<b class="chart-delta-period">1D:</b>' in html
     assert "500000" in html and "750000" in html
     assert "999999" not in html
+    for p in ('data-period="5m"', 'data-period="15m"', 'data-period="1h"', 'data-period="1d"'):
+        assert p in html
 
 
 def test_price_chart_respects_explicit_fallback_period():
@@ -84,3 +86,19 @@ def test_price_chart_respects_explicit_fallback_period():
     assert 'data-default-period="1mo"' in html
     assert '<b class="chart-delta-period">1M:</b>' in html
     assert 'class="period-btn active" data-period="1mo"' in html
+
+
+def test_repository_formats_intraday_timestamps_for_short_windows(monkeypatch):
+    candles = [
+        SimpleNamespace(timestamp=datetime(2026, 12, 28, 11, 20), close=100.0),
+        SimpleNamespace(timestamp=datetime(2026, 12, 28, 11, 21), close=101.5),
+    ]
+    repository = stock_repository.StockRepository.__new__(stock_repository.StockRepository)
+    repository.market_data = MagicMock()
+    repository.market_data.get_price_history.return_value = SimpleNamespace(candles=candles)
+    monkeypatch.setattr(stock_repository, "history_cache", MagicMock(get=MagicMock(return_value=None)))
+
+    for period in ("5m", "15m", "1h", "1d"):
+        result = repository.get_price_history("NVDA", period)
+        assert result["dates"] == ["2026-12-28 11:20", "2026-12-28 11:21"]
+        assert result["prices"] == [100.0, 101.5]

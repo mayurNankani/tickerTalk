@@ -261,7 +261,7 @@ def test_all_75_preserved_paper_ids_present_with_zero_duplicates():
 
 def test_paper_dashboard_cache_busters_in_index_html():
     index_html = INDEX_HTML_PATH.read_text(encoding="utf-8")
-    assert "/static/style.css?v=25" in index_html
+    assert "/static/style.css?v=29" in index_html
     assert "/static/main.js?v=22" in index_html
 
 
@@ -303,7 +303,7 @@ def test_paper_dashboard_exact_section_order_and_contents():
     assert data_error is not None
     assert not data_error.has_ancestor_tag("details")
     assert feed_meta_details is not None and feed_meta_details.tag == "details"
-    assert "open" not in feed_meta_details.attrs
+    assert "open" in feed_meta_details.attrs
     for fid in FEED_META_IDS:
         assert feed_meta_details.find_by_id(fid) is not None, f"#{fid} missing inside #paperFeedMetaDetails"
 
@@ -855,7 +855,7 @@ def test_paper_dashboard_js_behaviors_in_mocked_dom():
         // === Scenario 1: Initial shakeout payload ===
         assert(pollIntervalMs === 30000, 'Expected 30s polling interval');
         assert(ids.paperCohortDetails.open === false, 'Cohort details should be collapsed during shakeout');
-        assert(ids.paperFeedMetaDetails.open === false, 'Feed meta details should be collapsed when healthy');
+        assert(ids.paperFeedMetaDetails.open === true, 'Feed meta details should be open by default');
         assert(ids.paperDataError.hidden === true, 'Data error should be hidden when healthy');
         assert(!ids.paperDataLossHaltStatus.classList.contains('is-warning'), 'Data-loss halt ON should not have .is-warning');
         assert(ids.paperTabSignals.getAttribute('aria-selected') === 'true', 'Signals tab should be active initially');
@@ -917,7 +917,7 @@ def test_paper_dashboard_js_behaviors_in_mocked_dom():
         assert(ids.paperSignalsShowAll.hidden === true, 'Show all button should hide after switching to All');
 
         // === Scenario 3: Watchlist tab (click + ArrowRight/ArrowLeft), anomaly pill, Supported/Legacy pills, filters & search ===
-        assert(ids.paperWatchTabCount.textContent === '3/50', `Expected 3/50 watchlist badge, got ${ids.paperWatchTabCount.textContent}`);
+        assert(ids.paperWatchTabCount.textContent === '3/30', `Expected 3/30 watchlist badge, got ${ids.paperWatchTabCount.textContent}`);
         assert(ids.paperWatchAnomalyPill.hidden === false, 'Anomaly pill should be visible when inactive/legacy items exist');
         assert(ids.paperWatchAnomalyPill.textContent === '1 inactive · 1 legacy', `Unexpected anomaly pill text: ${ids.paperWatchAnomalyPill.textContent}`);
 

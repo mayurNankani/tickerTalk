@@ -506,7 +506,7 @@ class PaperTradingRepository:
             )
         if symbol not in SEED_UNIVERSE:
             raise PaperTradingError(
-                f"{symbol} is not in the supported 50-stock S&P-derived universe "
+                f"{symbol} is not in the supported {MAX_SYMBOLS}-stock S&P-derived universe "
                 f"(as of {UNIVERSE_AS_OF}). Choose a symbol from the listed universe."
             )
         with self._transaction() as db:
@@ -516,7 +516,7 @@ class PaperTradingRepository:
             count = db.execute("SELECT COUNT(*) FROM universe WHERE active=1").fetchone()[0]
             if count >= MAX_SYMBOLS:
                 raise PaperTradingError(
-                    "Watchlist is limited to 50 active symbols; remove one before adding another."
+                    f"Watchlist is limited to {MAX_SYMBOLS} active symbols; remove one before adding another."
                 )
             now = iso_time(self.now())
             if row:

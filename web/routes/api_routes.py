@@ -9,6 +9,7 @@ import time
 import urllib.request
 from flask import Blueprint, request, jsonify, Response
 from services import StockAnalysisService
+from services.formatting_service import FormattingService
 from utils.cache import TTLCache
 
 
@@ -17,6 +18,8 @@ market_overview_cache = TTLCache(default_ttl=120)
 _logo_cache: TTLCache = TTLCache(default_ttl=86400)
 # Stock info + ownership cached for 10 minutes — ownership updates quarterly
 _stock_info_cache: TTLCache = TTLCache(default_ttl=600)
+# Full stock analysis HTML cached for 2 minutes for quick popup reopens
+_stock_analysis_cache: TTLCache = TTLCache(default_ttl=120)
 _market_refresh_started = False
 _market_refresh_lock = threading.Lock()
 
@@ -244,6 +247,27 @@ def init_api_routes(stock_service: StockAnalysisService, llm_service=None):
             if isinstance(info, dict) and info.get('ownership'):
                 _stock_info_cache.set(symbol, info)
             return jsonify(info)
+        except Exception as e:
+            return jsonify({'error': str(e)}), 500
+
+    @api_bp.route('/stock-analysis', methods=['GET'])
+    def get_stock_analysis():
+        """Run full multi-horizon stock analysis and return rendered HTML for modal display."""
+        try:
+            symbol = (request.args.get('ticker') or request.args.get('symbol') or '').strip().upper()
+            if not symbol:
+                return jsonify({'error': 'ticker is required'}), 400
+
+            cached = _stock_analysis_cache.get(symbol)
+            if cached is not None:
+                return jsonify(cached)
+
+            analysis = stock_service.get_analysis(symbol, symbol)
+            html = FormattingService().format_analysis_html(analysis)
+            payload = {'ticker': symbol, 'html': html}
+            if html:
+                _stock_analysis_cache.set(symbol, payload)
+            return jsonify(payload)
         except Exception as e:
             return jsonify({'error': str(e)}), 500
 

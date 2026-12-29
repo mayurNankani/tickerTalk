@@ -9,7 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     
-    <link rel="stylesheet" href="/static/style.css?v=25">
+    <link rel="stylesheet" href="/static/style.css?v=29">
 </head>
 <body>
     <header x-data="themeToggle()">
@@ -57,6 +57,16 @@
             </div>
             <p class="paper-disclaimer"><strong>Simulation only:</strong> virtual $1,000, no broker or live orders, assumed fills do not prove profitability. Pausing stops new buys only; exits continue while the collector runs.</p>
 
+            <div class="paper-profile-bar" id="paperProfileBar" role="group" aria-label="Paper trading strategy profile">
+                <span class="paper-profile-label">Profile (30m move):</span>
+                <div class="paper-chip-group">
+                    <button type="button" class="paper-chip" data-paper-profile="025" aria-pressed="false">0.25% move</button>
+                    <button type="button" class="paper-chip" data-paper-profile="050" aria-pressed="false">0.50% move</button>
+                    <button type="button" class="paper-chip is-active" data-paper-profile="075" aria-pressed="true">0.75% move</button>
+                </div>
+                <span class="paper-profile-meta" id="paperProfileMeta">Independent $1,000 virtual account per profile</span>
+            </div>
+
             <div class="paper-error" id="paperError" role="alert" hidden></div>
             <p class="paper-loading" id="paperLoading" role="status">Connecting to paper-trading dashboard…</p>
             <div class="paper-content" id="paperContent" hidden>
@@ -68,6 +78,7 @@
                     <article class="paper-metric"><span>Starting virtual cash</span><strong id="paperStartingCash">$1,000.00</strong></article>
                 </div>
 
+                <div class="paper-ops-grid">
                 <section class="paper-card paper-guardrails" aria-labelledby="paperGuardrailsTitle">
                     <div class="paper-guardrails-heading">
                         <div>
@@ -118,7 +129,7 @@
                         <div><dt>Next ranking check</dt><dd id="paperNextCycle">—</dd></div>
                     </dl>
                     <p class="paper-data-warning" id="paperDataError" role="alert" hidden></p>
-                    <details id="paperFeedMetaDetails" class="paper-details-inline">
+                    <details id="paperFeedMetaDetails" class="paper-details-inline" open>
                         <summary>Feed details &amp; timestamps</summary>
                         <dl class="paper-status-list paper-feed-meta-list">
                             <div><dt>Provider</dt><dd id="paperProvider">—</dd></div>
@@ -129,6 +140,7 @@
                         </dl>
                     </details>
                 </section>
+                </div>
 
                 <section class="paper-card" aria-label="Open positions">
                     <h2>Open positions</h2>
@@ -149,7 +161,7 @@
                         </button>
                         <button type="button" class="paper-tab" id="paperTabWatchlist" role="tab" aria-controls="paperPanelWatchlist" aria-selected="false" tabindex="-1" data-paper-tab="watchlist">
                             <span>Watchlist</span>
-                            <span class="paper-tab-badge" id="paperWatchTabCount">0/50</span>
+                            <span class="paper-tab-badge" id="paperWatchTabCount">0/30</span>
                             <span class="paper-tab-anomaly" id="paperWatchAnomalyPill" hidden></span>
                         </button>
                     </div>
@@ -182,9 +194,9 @@
                         <div class="paper-section-heading paper-tab-subhead">
                             <div>
                                 <h2 class="paper-panel-title">Watchlist</h2>
-                                <p>Add or remove symbols; maximum 50 active symbols.</p>
+                                <p>Add or remove symbols; maximum 30 active symbols.</p>
                             </div>
-                            <span class="paper-count" id="paperWatchCount">0 / 50 active</span>
+                            <span class="paper-count" id="paperWatchCount">0 / 30 active</span>
                         </div>
                         <form class="paper-watch-form" id="paperWatchForm">
                             <label for="paperSymbol">Add symbol</label>
@@ -193,7 +205,7 @@
                             <button type="submit" class="paper-button" id="paperAddSymbol" disabled>Add symbol</button>
                             <span class="paper-form-message" id="paperWatchMessage" role="status" aria-live="polite"></span>
                         </form>
-                        <p class="paper-universe-help" id="paperUniverseHelp">Dated 50-stock derived corpus (as of 2026-12-23). Removed symbols can be added again.</p>
+                        <p class="paper-universe-help" id="paperUniverseHelp">Dated 30-stock derived corpus (as of 2026-12-28). Removed symbols can be added again.</p>
                         <div class="paper-controls-bar">
                             <div class="paper-chip-group" role="group" aria-label="Filter watchlist">
                                 <button type="button" class="paper-chip is-active" data-watch-filter="all" aria-pressed="true">All</button>
@@ -267,12 +279,22 @@
                         <li><strong>Operational shakeout protocol:</strong> The first five complete observed trading dates are operations-only. Frozen 40–60+ future trading days and about 100 closed post-freeze trades are screening targets only—not evidence or a guarantee of profitability.</li>
                         <li><strong>Strength score &amp; signals:</strong> Strength compares the 30-minute price change with recent price variation. It is not a risk rating or a chance of profit, and signals are not trade approval prompts.</li>
                         <li><strong>All-day data-loss halt:</strong> Turning this halt off allows new paper buys after lost updates, increasing the risk of unreliable simulation results. Stale-price and insufficient-data checks remain active, pending buys are canceled when data is lost, and existing ranking results update at the next check.</li>
-                        <li><strong>Universe corpus:</strong> Watchlist additions draw from the dated 50-stock S&amp;P-derived universe (as of 2026-12-23). This is a locally maintained derived corpus, not an official index file.</li>
+                        <li><strong>Universe corpus:</strong> Watchlist additions draw from the dated 30-stock S&amp;P-derived universe (as of 2026-12-28). This is a locally maintained derived corpus, not an official index file.</li>
                         <li><strong>Simulated fills &amp; costs:</strong> Strategy signals use one-minute data forward-only. Trades shown are simulated buys and sells (not market trades received by the data feed), and fees/slippage reflect reported assumed costs only; unavailable figures are not estimated by this dashboard.</li>
                     </ul>
                 </details>
 
                 <p class="paper-updated" id="paperUpdated" aria-live="polite"></p>
+            </div>
+
+            <div class="paper-analysis-modal" id="paperAnalysisModal" role="dialog" aria-modal="true" aria-labelledby="paperAnalysisModalTitle" hidden>
+                <div class="paper-analysis-modal-dialog">
+                    <div class="paper-analysis-modal-header">
+                        <h2 id="paperAnalysisModalTitle">Stock analysis</h2>
+                        <button type="button" class="paper-button paper-button-small" id="paperAnalysisModalClose" aria-label="Close analysis popup">✕ Close</button>
+                    </div>
+                    <div class="paper-analysis-modal-body" id="paperAnalysisModalBody"></div>
+                </div>
             </div>
         </section>
         <div class="chat-area">
@@ -297,6 +319,18 @@
 
             <!-- Market Overview Sections -->
             <div class="market-overview" x-data="marketOverview()">
+                <template x-if="!hasData && loading">
+                    <div class="market-summary market-summary-skeleton" aria-busy="true" aria-label="Loading live session summary">
+                        <div class="market-skeleton-line market-skeleton-kicker"></div>
+                        <div class="market-skeleton-line market-skeleton-title"></div>
+                        <div class="market-skeleton-pills">
+                            <span class="market-skeleton-pill"></span>
+                            <span class="market-skeleton-pill"></span>
+                            <span class="market-skeleton-pill"></span>
+                            <span class="market-skeleton-pill"></span>
+                        </div>
+                    </div>
+                </template>
                 <template x-if="hasData">
                     <div>
                         <!-- Market Summary -->
