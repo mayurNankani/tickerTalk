@@ -69,17 +69,6 @@ Alpine.data('marketOverview', () => ({
         if (this.activeMarketSection && !this.getSectionItems(this.activeMarketSection).length) {
             this.activeMarketSection = null;
         }
-        if (!this.activeMarketSection) {
-            if ((this.mostActive || []).length) {
-                this.activeMarketSection = 'most_active';
-            } else if ((this.gainers || []).length) {
-                this.activeMarketSection = 'gainers';
-            } else if ((this.movers || []).length) {
-                this.activeMarketSection = 'movers';
-            } else if ((this.losers || []).length) {
-                this.activeMarketSection = 'losers';
-            }
-        }
     },
     
     async loadMarketData() {

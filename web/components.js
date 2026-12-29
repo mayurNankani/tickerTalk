@@ -13,6 +13,9 @@ function registerAlpineComponents() {
     if (typeof window.registerMarketOverviewComponent === 'function') {
         window.registerMarketOverviewComponent();
     }
+    if (typeof window.registerBuyRecommendationsComponent === 'function') {
+        window.registerBuyRecommendationsComponent();
+    }
     if (typeof window.registerStockModalComponent === 'function') {
         window.registerStockModalComponent();
     }

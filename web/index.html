@@ -9,7 +9,17 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     
-    <link rel="stylesheet" href="/static/style.css?v=29">
+    <script>
+        (function() {
+            try {
+                var savedTheme = localStorage.getItem('tickertalk_theme');
+                document.documentElement.setAttribute('data-theme', savedTheme === 'light' ? 'light' : 'dark');
+            } catch (_) {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+        })();
+    </script>
+    <link rel="stylesheet" href="/static/style.css?v=32">
 </head>
 <body>
     <header x-data="themeToggle()">
@@ -387,72 +397,395 @@
                                 <div class="market-summary-meta">
                                     <span class="market-summary-pill" x-text="'Updated ' + formatBrowserLocalTimestamp(marketSummary.timestamp)"></span>
                                 </div>
-                            </div>
-                        </template>
 
-                        <div class="market-toggle-row">
-                            <template x-if="mostActive.length > 0">
-                                <button type="button"
-                                    class="market-section-toggle"
-                                        @mousedown.prevent
-                                        @click.stop="toggleSection('most_active')"
-                                        @focus="$el.blur()"
-                                    :class="{ 'active': isSectionActive('most_active') }">
-                                    <span>Most Active</span>
-                                    <span x-text="isSectionActive('most_active') ? '▼' : '▶'"></span>
-                                </button>
-                            </template>
+                                <div class="market-summary-toggles">
+                                    <div class="market-toggle-row">
+                                        <template x-if="mostActive.length > 0">
+                                            <button type="button"
+                                                class="market-section-toggle"
+                                                    @mousedown.prevent
+                                                    @click.stop="toggleSection('most_active')"
+                                                    @focus="$el.blur()"
+                                                :class="{ 'active': isSectionActive('most_active') }">
+                                                <span>Most Active</span>
+                                                <span x-text="isSectionActive('most_active') ? '▼' : '▶'"></span>
+                                            </button>
+                                        </template>
 
-                            <template x-if="gainers.length > 0">
-                                <button type="button"
-                                    class="market-section-toggle"
-                                        @mousedown.prevent
-                                        @click.stop="toggleSection('gainers')"
-                                        @focus="$el.blur()"
-                                    :class="{ 'active': isSectionActive('gainers') }">
-                                    <span>Top Gainers</span>
-                                    <span x-text="isSectionActive('gainers') ? '▼' : '▶'"></span>
-                                </button>
-                            </template>
+                                        <template x-if="gainers.length > 0">
+                                            <button type="button"
+                                                class="market-section-toggle"
+                                                    @mousedown.prevent
+                                                    @click.stop="toggleSection('gainers')"
+                                                    @focus="$el.blur()"
+                                                :class="{ 'active': isSectionActive('gainers') }">
+                                                <span>Top Gainers</span>
+                                                <span x-text="isSectionActive('gainers') ? '▼' : '▶'"></span>
+                                            </button>
+                                        </template>
 
-                            <template x-if="movers.length > 0">
-                                <button type="button"
-                                    class="market-section-toggle"
-                                        @mousedown.prevent
-                                        @click.stop="toggleSection('movers')"
-                                        @focus="$el.blur()"
-                                    :class="{ 'active': isSectionActive('movers') }">
-                                    <span>Top Movers</span>
-                                    <span x-text="isSectionActive('movers') ? '▼' : '▶'"></span>
-                                </button>
-                            </template>
+                                        <template x-if="movers.length > 0">
+                                            <button type="button"
+                                                class="market-section-toggle"
+                                                    @mousedown.prevent
+                                                    @click.stop="toggleSection('movers')"
+                                                    @focus="$el.blur()"
+                                                :class="{ 'active': isSectionActive('movers') }">
+                                                <span>Top Movers</span>
+                                                <span x-text="isSectionActive('movers') ? '▼' : '▶'"></span>
+                                            </button>
+                                        </template>
 
-                            <template x-if="losers.length > 0">
-                                <button type="button"
-                                    class="market-section-toggle"
-                                        @mousedown.prevent
-                                        @click.stop="toggleSection('losers')"
-                                        @focus="$el.blur()"
-                                    :class="{ 'active': isSectionActive('losers') }">
-                                    <span>Top Losers</span>
-                                    <span x-text="isSectionActive('losers') ? '▼' : '▶'"></span>
-                                </button>
-                            </template>
-                        </div>
-                        
-                        <!-- Overlay rendering for expanded market section (avoids page reflow) -->
-                            <!-- Inline expanded row (accordion) with carousel — preserves page flow -->
-                            <div class="market-selected-row" x-show="activeMarketSection" x-collapse>
-                                <div class="card-carousel">
-                                    <template x-for="item in activeSectionItems" :key="item.symbol + '-' + activeMarketSection">
-                                        <div class="market-card"
-                                             :data-symbol="item.symbol"
-                                             @mouseenter="window.prefetchStockOwnership && window.prefetchStockOwnership(item.symbol)"
-                                             @click.stop="$dispatch('open-modal', item)"
-                                             x-html="formatCardHTML(item, activeSectionShowVolume)"></div>
-                                    </template>
+                                        <template x-if="losers.length > 0">
+                                            <button type="button"
+                                                class="market-section-toggle"
+                                                    @mousedown.prevent
+                                                    @click.stop="toggleSection('losers')"
+                                                    @focus="$el.blur()"
+                                                :class="{ 'active': isSectionActive('losers') }">
+                                                <span>Top Losers</span>
+                                                <span x-text="isSectionActive('losers') ? '▼' : '▶'"></span>
+                                            </button>
+                                        </template>
+                                    </div>
+
+                                    <!-- Inline expanded row (accordion) with carousel — preserves page flow -->
+                                    <div class="market-selected-row" x-show="activeMarketSection" x-collapse>
+                                        <div class="card-carousel">
+                                            <template x-for="item in activeSectionItems" :key="item.symbol + '-' + activeMarketSection">
+                                                <div class="market-card"
+                                                     :data-symbol="item.symbol"
+                                                     @mouseenter="window.prefetchStockOwnership && window.prefetchStockOwnership(item.symbol)"
+                                                     @click.stop="$dispatch('open-modal', item)"
+                                                     x-html="formatCardHTML(item, activeSectionShowVolume)"></div>
+                                            </template>
+                                        </div>
+                                    </div>
+
+                                    <!-- Multi-Horizon Buy & Sell Recommendations (collapsed by default) -->
+                                    <div class="recs-embedded" x-data="buyRecommendations()">
+                                        <div class="recs-toggle-row">
+                                            <button type="button"
+                                                    class="recs-toggle-btn is-buy"
+                                                    :class="{ 'active': isPanelActive('buy') }"
+                                                    :aria-expanded="isPanelActive('buy').toString()"
+                                                    aria-controls="buyRecsCollapsible"
+                                                    @mousedown.prevent
+                                                    @click.stop="togglePanel('buy')"
+                                                    @focus="$el.blur()">
+                                                <span class="recs-toggle-left">
+                                                    <span>Buy Recommendations</span>
+                                                    <span class="recs-toggle-count"
+                                                          x-show="status === 'ready' && totalBuyCount !== null"
+                                                          x-text="totalBuyCount"></span>
+                                                </span>
+                                                <span class="recs-toggle-caret" x-text="isPanelActive('buy') ? '▼' : '▶'"></span>
+                                            </button>
+
+                                            <button type="button"
+                                                    class="recs-toggle-btn is-sell"
+                                                    :class="{ 'active': isPanelActive('sell') }"
+                                                    :aria-expanded="isPanelActive('sell').toString()"
+                                                    aria-controls="sellRecsCollapsible"
+                                                    @mousedown.prevent
+                                                    @click.stop="togglePanel('sell')"
+                                                    @focus="$el.blur()">
+                                                <span class="recs-toggle-left">
+                                                    <span>Sell Recommendations</span>
+                                                    <span class="recs-toggle-count"
+                                                          x-show="status === 'ready' && totalSellCount !== null"
+                                                          x-text="totalSellCount"></span>
+                                                </span>
+                                                <span class="recs-toggle-caret" x-text="isPanelActive('sell') ? '▼' : '▶'"></span>
+                                            </button>
+                                        </div>
+
+                                        <div id="buyRecsCollapsible" class="recs-collapsible-wrap" x-show="isPanelActive('buy')" x-collapse>
+                                            <section class="buy-recommendations is-buy" aria-labelledby="buyRecsTitle">
+                                                <div class="buy-recs-header">
+                                                    <h3 class="buy-recs-title" id="buyRecsTitle">Buy Recommendations</h3>
+                                                    <div class="buy-recs-meta">
+                                                        <span class="buy-recs-updated" x-show="updatedLabel" x-text="updatedLabel"></span>
+                                                        <button type="button"
+                                                                class="buy-recs-refresh-btn"
+                                                                :class="{ 'is-spinning': refreshing }"
+                                                                :disabled="refreshing || status === 'loading'"
+                                                                @click="loadRecommendations(true)"
+                                                                title="Refresh recommendations"
+                                                                aria-label="Refresh recommendations">
+                                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                                <polyline points="23 4 23 10 17 10"/>
+                                                                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                                                            </svg>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <p class="buy-recs-subtitle">
+                                                    Multi-horizon buy ideas (1W–12M) scored on technicals, fundamentals &amp; news — separate from TickerTradeLab's 30-min intraday paper trading.
+                                                </p>
+
+                                                <div class="buy-recs-tabs-bar">
+                                                    <div class="buy-recs-tablist" role="tablist" aria-label="Buy recommendation horizons">
+                                                        <template x-for="(tab, idx) in tabs" :key="'buy-' + tab.key">
+                                                            <button type="button"
+                                                                    class="buy-recs-tab"
+                                                                    :id="'buyRecTab-' + tab.key"
+                                                                    role="tab"
+                                                                    :aria-selected="(activeHorizon === tab.key).toString()"
+                                                                    :aria-controls="'buyRecPanel-' + tab.key"
+                                                                    :tabindex="activeHorizon === tab.key ? 0 : -1"
+                                                                    :class="{ 'is-active': activeHorizon === tab.key }"
+                                                                    @click="selectHorizon(tab.key)"
+                                                                    @keydown="handleTabKeydown($event, idx)">
+                                                                <span class="buy-recs-tab-label">
+                                                                    <span x-text="tab.label"></span>
+                                                                    <span class="buy-recs-tab-tf" x-text="'· ' + tab.timeframe"></span>
+                                                                </span>
+                                                                <span class="buy-recs-tab-count"
+                                                                      x-show="getCount(tab.key) !== null"
+                                                                      x-text="getCount(tab.key)"></span>
+                                                            </button>
+                                                        </template>
+                                                    </div>
+                                                </div>
+
+                                                <div class="buy-recs-panel"
+                                                     :id="'buyRecPanel-' + activeHorizon"
+                                                     role="tabpanel"
+                                                     :aria-labelledby="'buyRecTab-' + activeHorizon">
+
+                                                    <template x-if="status === 'loading' || status === 'warming'">
+                                                        <div>
+                                                            <p class="buy-recs-warming-note" x-show="status === 'warming'" role="status">
+                                                                Scanning market for buy &amp; sell setups…
+                                                            </p>
+                                                            <div class="buy-recs-grid" aria-busy="true" aria-label="Loading buy recommendations">
+                                                                <template x-for="n in 4" :key="n">
+                                                                    <div class="buy-rec-card buy-rec-skeleton">
+                                                                        <div class="buy-rec-skel-line" style="height: 18px; width: 62%;"></div>
+                                                                        <div class="buy-rec-skel-line" style="height: 22px; width: 45%;"></div>
+                                                                        <div class="buy-rec-skel-line" style="height: 30px; width: 100%;"></div>
+                                                                        <div class="buy-rec-skel-line" style="height: 16px; width: 78%;"></div>
+                                                                    </div>
+                                                                </template>
+                                                            </div>
+                                                        </div>
+                                                    </template>
+
+                                                    <template x-if="status === 'unavailable'">
+                                                        <div class="buy-recs-state-box" role="alert">
+                                                            <span>Buy recommendations are temporarily unavailable.</span>
+                                                            <button type="button" class="buy-recs-retry-btn" @click="loadRecommendations(true)">Retry</button>
+                                                        </div>
+                                                    </template>
+
+                                                    <template x-if="status === 'ready'">
+                                                        <div>
+                                                            <template x-if="activeItems.length > 0">
+                                                                <div class="buy-recs-grid">
+                                                                    <template x-for="item in activeItems" :key="activeHorizon + '-' + item.symbol">
+                                                                        <article class="buy-rec-card"
+                                                                                 role="button"
+                                                                                 tabindex="0"
+                                                                                 :aria-label="'Analyze ' + item.symbol + ' (' + item.name + '), Buy score ' + item.score"
+                                                                                 @click="analyzePick(item)"
+                                                                                 @keydown.enter.prevent="analyzePick(item)"
+                                                                                 @keydown.space.prevent="analyzePick(item)">
+                                                                            <div class="buy-rec-card-head">
+                                                                                <div class="buy-rec-identity">
+                                                                                    <img class="buy-rec-logo"
+                                                                                         :src="item.logo_url"
+                                                                                         :alt="item.symbol"
+                                                                                         loading="lazy"
+                                                                                         @error="$el.style.display='none'"/>
+                                                                                    <div class="buy-rec-symbol-wrap">
+                                                                                        <div class="buy-rec-symbol" x-text="item.symbol"></div>
+                                                                                        <div class="buy-rec-name" :title="item.name" x-text="item.name"></div>
+                                                                                    </div>
+                                                                                </div>
+                                                                                <span class="buy-rec-badge" x-text="'▲ BUY · ' + Math.round(item.score)"></span>
+                                                                            </div>
+
+                                                                            <div class="buy-rec-price-row">
+                                                                                <span class="buy-rec-price" x-text="formatPrice(item.price)"></span>
+                                                                                <span class="buy-rec-change"
+                                                                                      :class="item.change_percent >= 0 ? 'positive' : 'negative'"
+                                                                                      x-text="formatChange(item.change_percent)"></span>
+                                                                            </div>
+
+                                                                            <p class="buy-rec-rationale" x-text="item.rationale"></p>
+
+                                                                            <div class="buy-rec-footer">
+                                                                                <div class="buy-rec-pills">
+                                                                                    <template x-for="pill in subScorePills(item)" :key="pill.label">
+                                                                                        <span class="buy-rec-pill" x-text="pill.label + ' ' + pill.value"></span>
+                                                                                    </template>
+                                                                                </div>
+                                                                                <span class="buy-rec-cta">Analyze →</span>
+                                                                            </div>
+                                                                        </article>
+                                                                    </template>
+                                                                </div>
+                                                            </template>
+
+                                                            <template x-if="activeItems.length === 0">
+                                                                <div class="buy-recs-state-box" role="status">
+                                                                    <span>No tracked stocks currently meet the Buy threshold (score ≥ 70) for this horizon.</span>
+                                                                </div>
+                                                            </template>
+                                                        </div>
+                                                    </template>
+                                                </div>
+
+                                                <div class="buy-recs-bottom-bar">
+                                                    <p class="buy-recs-disclaimer" x-text="disclaimerText"></p>
+                                                    <span class="buy-recs-weights-hint" x-text="activeTabMeta.weights"></span>
+                                                </div>
+                                            </section>
+                                        </div>
+
+                                        <div id="sellRecsCollapsible" class="recs-collapsible-wrap" x-show="isPanelActive('sell')" x-collapse>
+                                            <section class="buy-recommendations is-sell" aria-labelledby="sellRecsTitle">
+                                                <div class="buy-recs-header">
+                                                    <h3 class="buy-recs-title" id="sellRecsTitle">Sell Recommendations</h3>
+                                                    <div class="buy-recs-meta">
+                                                        <span class="buy-recs-updated" x-show="updatedLabel" x-text="updatedLabel"></span>
+                                                        <button type="button"
+                                                                class="buy-recs-refresh-btn"
+                                                                :class="{ 'is-spinning': refreshing }"
+                                                                :disabled="refreshing || status === 'loading'"
+                                                                @click="loadRecommendations(true)"
+                                                                title="Refresh recommendations"
+                                                                aria-label="Refresh recommendations">
+                                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                                <polyline points="23 4 23 10 17 10"/>
+                                                                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+                                                            </svg>
+                                                        </button>
+                                                    </div>
+                                                </div>
+                                                <p class="buy-recs-subtitle">
+                                                    For existing holdings: multi-horizon sell/trim signals (1W–12M) scored on technicals, fundamentals &amp; news.
+                                                </p>
+
+                                                <div class="buy-recs-tabs-bar">
+                                                    <div class="buy-recs-tablist" role="tablist" aria-label="Sell recommendation horizons">
+                                                        <template x-for="(tab, idx) in tabs" :key="'sell-' + tab.key">
+                                                            <button type="button"
+                                                                    class="buy-recs-tab"
+                                                                    :id="'sellRecTab-' + tab.key"
+                                                                    role="tab"
+                                                                    :aria-selected="(activeSellHorizon === tab.key).toString()"
+                                                                    :aria-controls="'sellRecPanel-' + tab.key"
+                                                                    :tabindex="activeSellHorizon === tab.key ? 0 : -1"
+                                                                    :class="{ 'is-active': activeSellHorizon === tab.key }"
+                                                                    @click="selectSellHorizon(tab.key)"
+                                                                    @keydown="handleSellTabKeydown($event, idx)">
+                                                                <span class="buy-recs-tab-label">
+                                                                    <span x-text="tab.label"></span>
+                                                                    <span class="buy-recs-tab-tf" x-text="'· ' + tab.timeframe"></span>
+                                                                </span>
+                                                                <span class="buy-recs-tab-count"
+                                                                      x-show="getSellCount(tab.key) !== null"
+                                                                      x-text="getSellCount(tab.key)"></span>
+                                                            </button>
+                                                        </template>
+                                                    </div>
+                                                </div>
+
+                                                <div class="buy-recs-panel"
+                                                     :id="'sellRecPanel-' + activeSellHorizon"
+                                                     role="tabpanel"
+                                                     :aria-labelledby="'sellRecTab-' + activeSellHorizon">
+
+                                                    <template x-if="status === 'loading' || status === 'warming'">
+                                                        <div class="buy-recs-grid" aria-busy="true" aria-label="Loading sell recommendations">
+                                                            <template x-for="n in 4" :key="'sell-skel-' + n">
+                                                                <div class="buy-rec-card buy-rec-skeleton">
+                                                                    <div class="buy-rec-skel-line" style="height: 18px; width: 62%;"></div>
+                                                                    <div class="buy-rec-skel-line" style="height: 22px; width: 45%;"></div>
+                                                                    <div class="buy-rec-skel-line" style="height: 30px; width: 100%;"></div>
+                                                                    <div class="buy-rec-skel-line" style="height: 16px; width: 78%;"></div>
+                                                                </div>
+                                                            </template>
+                                                        </div>
+                                                    </template>
+
+                                                    <template x-if="status === 'unavailable'">
+                                                        <div class="buy-recs-state-box" role="alert">
+                                                            <span>Sell recommendations are temporarily unavailable.</span>
+                                                            <button type="button" class="buy-recs-retry-btn" @click="loadRecommendations(true)">Retry</button>
+                                                        </div>
+                                                    </template>
+
+                                                    <template x-if="status === 'ready'">
+                                                        <div>
+                                                            <template x-if="activeSellItems.length > 0">
+                                                                <div class="buy-recs-grid">
+                                                                    <template x-for="item in activeSellItems" :key="'sell-' + activeSellHorizon + '-' + item.symbol">
+                                                                        <article class="buy-rec-card"
+                                                                                 role="button"
+                                                                                 tabindex="0"
+                                                                                 :aria-label="'Analyze ' + item.symbol + ' (' + item.name + '), Sell score ' + item.score"
+                                                                                 @click="analyzePick(item)"
+                                                                                 @keydown.enter.prevent="analyzePick(item)"
+                                                                                 @keydown.space.prevent="analyzePick(item)">
+                                                                            <div class="buy-rec-card-head">
+                                                                                <div class="buy-rec-identity">
+                                                                                    <img class="buy-rec-logo"
+                                                                                         :src="item.logo_url"
+                                                                                         :alt="item.symbol"
+                                                                                         loading="lazy"
+                                                                                         @error="$el.style.display='none'"/>
+                                                                                    <div class="buy-rec-symbol-wrap">
+                                                                                        <div class="buy-rec-symbol" x-text="item.symbol"></div>
+                                                                                        <div class="buy-rec-name" :title="item.name" x-text="item.name"></div>
+                                                                                    </div>
+                                                                                </div>
+                                                                                <span class="buy-rec-badge is-sell" x-text="'▼ SELL · ' + Math.round(item.score)"></span>
+                                                                            </div>
+
+                                                                            <div class="buy-rec-price-row">
+                                                                                <span class="buy-rec-price" x-text="formatPrice(item.price)"></span>
+                                                                                <span class="buy-rec-change"
+                                                                                      :class="item.change_percent >= 0 ? 'positive' : 'negative'"
+                                                                                      x-text="formatChange(item.change_percent)"></span>
+                                                                            </div>
+
+                                                                            <p class="buy-rec-rationale" x-text="item.rationale"></p>
+
+                                                                            <div class="buy-rec-footer">
+                                                                                <div class="buy-rec-pills">
+                                                                                    <template x-for="pill in subScorePills(item)" :key="pill.label">
+                                                                                        <span class="buy-rec-pill" x-text="pill.label + ' ' + pill.value"></span>
+                                                                                    </template>
+                                                                                </div>
+                                                                                <span class="buy-rec-cta">Analyze →</span>
+                                                                            </div>
+                                                                        </article>
+                                                                    </template>
+                                                                </div>
+                                                            </template>
+
+                                                            <template x-if="activeSellItems.length === 0">
+                                                                <div class="buy-recs-state-box" role="status">
+                                                                    <span>No tracked stocks currently meet the Sell threshold (score &lt; 40) for this horizon.</span>
+                                                                </div>
+                                                            </template>
+                                                        </div>
+                                                    </template>
+                                                </div>
+
+                                                <div class="buy-recs-bottom-bar">
+                                                    <p class="buy-recs-disclaimer" x-text="disclaimerText"></p>
+                                                    <span class="buy-recs-weights-hint" x-text="activeSellTabMeta.weights"></span>
+                                                </div>
+                                            </section>
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
+                        </template>
                     </div>
                 </template>
             </div>
@@ -477,7 +810,7 @@
                             <button type="button"
                                     class="analyze-action-btn"
                                     :disabled="loading"
-                                    @click="sendMessage('Analyze ' + msg.analyzeTicker)"
+                                    @click="analyzeStock(msg.analyzeTicker)"
                                     x-text="'Analyze ' + msg.analyzeTicker"></button>
                         </div>
                     </template>
@@ -485,7 +818,7 @@
             </template>
 
             <!-- Loading Indicator -->
-            <div class="message" x-show="loading">
+            <div class="message" x-show="loading && !pendingProgressiveId">
                 <div class="avatar agent-avatar">T</div>
                 <div class="message-body">
                     <div class="message-label">TickerTalk</div>
@@ -681,23 +1014,26 @@
         window.themeToggle = window.themeToggle || function(){ return {}; };
         window.chatInterface = window.chatInterface || function(){ return {}; };
         window.marketOverview = window.marketOverview || function(){ return {}; };
+        window.buyRecommendations = window.buyRecommendations || function(){ return {}; };
         window.stockModal = window.stockModal || function(){ return {}; };
         window.scrollIndicator = window.scrollIndicator || function(){ return {}; };
     </script>
     <script src="/static/utils.js?v=4"></script>
-    <script src="/static/services.js?v=5"></script>
-    <script src="/static/js/components/chat-interface.js?v=17"></script>
-    <script src="/static/js/components/theme-toggle.js?v=17"></script>
-    <script src="/static/js/components/market-overview.js?v=17"></script>
-    <script src="/static/js/components/stock-modal.js?v=17"></script>
+    <script src="/static/services.js?v=6"></script>
+    <script src="/static/js/components/chat-interface.js?v=19"></script>
+    <script src="/static/js/components/theme-toggle.js?v=18"></script>
+    <script src="/static/js/components/market-overview.js?v=18"></script>
+    <script src="/static/js/components/buy-recommendations.js?v=3"></script>
+    <script src="/static/js/components/stock-modal.js?v=18"></script>
     <script src="/static/js/components/stock-chart.js?v=17"></script>
     <script src="/static/js/components/scroll-indicator.js?v=17"></script>
     <script src="/static/components.js?v=17"></script>
     <script src="/static/js/chart-levels.js?v=22"></script>
-    <script src="/static/js/chart-renderer.js?v=22"></script>
-    <script src="/static/js/analysis-charts.js?v=22"></script>
+    <script src="/static/js/chart-renderer.js?v=23"></script>
+    <script src="/static/js/analysis-charts.js?v=23"></script>
+    <script src="/static/js/analysis-progressive.js?v=1"></script>
     <script src="/static/js/analysis-cards.js?v=22"></script>
-    <script src="/static/js/paper-charts.js?v=22"></script>
+    <script src="/static/js/paper-charts.js?v=23"></script>
     <script src="/static/js/paper-renderers.js?v=22"></script>
     <script src="/static/js/paper-dashboard.js?v=22"></script>
     <script src="/static/main.js?v=22"></script>

@@ -6,17 +6,89 @@
         .market-overview {
             width: 100%;
             max-width: none;
-            margin: 0 0 2rem;
+            margin: 0;
             padding: 0;
         }
 
         .market-summary {
-            margin-bottom: 1.25rem;
+            margin-bottom: 0;
             padding: 1rem 1.1rem;
             border: 1px solid var(--border);
             border-radius: var(--radius-lg);
             background: linear-gradient(135deg, rgba(20, 184, 166, 0.14), rgba(37, 40, 54, 0.92));
             box-shadow: var(--shadow-md);
+        }
+
+        .market-summary-toggles {
+            margin-top: 0.95rem;
+            padding-top: 0.9rem;
+            border-top: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        .market-summary .market-section-toggle {
+            background: rgba(255, 255, 255, 0.04);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            color: var(--text-1);
+            padding: 0.62rem 0.9rem;
+            font-size: 0.8rem;
+            letter-spacing: 0.06em;
+            border-radius: var(--radius-sm);
+        }
+
+        .market-summary .market-section-toggle:hover {
+            background: rgba(255, 255, 255, 0.08);
+            border-color: var(--accent);
+            color: var(--accent-light);
+            box-shadow: var(--glow);
+        }
+
+        .market-summary .market-section-toggle.active {
+            background: rgba(20, 184, 166, 0.14);
+            border-color: rgba(20, 184, 166, 0.45);
+            color: var(--accent-light);
+            box-shadow: 0 0 14px rgba(20, 184, 166, 0.16);
+        }
+
+        .market-summary .market-card {
+            background: rgba(15, 17, 23, 0.48);
+            border-color: rgba(255, 255, 255, 0.09);
+        }
+
+        .market-summary .market-card:hover {
+            background: rgba(15, 17, 23, 0.7);
+            border-color: rgba(20, 184, 166, 0.45);
+        }
+
+        [data-theme="light"] .market-summary-toggles {
+            border-top-color: rgba(15, 23, 42, 0.08);
+        }
+
+        [data-theme="light"] .market-summary .market-section-toggle {
+            background: rgba(255, 255, 255, 0.72);
+            border-color: rgba(15, 23, 42, 0.1);
+            color: var(--text-1);
+        }
+
+        [data-theme="light"] .market-summary .market-section-toggle:hover {
+            background: rgba(255, 255, 255, 0.96);
+            border-color: var(--accent);
+            color: var(--accent-dark);
+        }
+
+        [data-theme="light"] .market-summary .market-section-toggle.active {
+            background: rgba(20, 184, 166, 0.14);
+            border-color: rgba(13, 148, 136, 0.4);
+            color: var(--accent-dark);
+            box-shadow: none;
+        }
+
+        [data-theme="light"] .market-summary .market-card {
+            background: rgba(255, 255, 255, 0.85);
+            border-color: rgba(15, 23, 42, 0.08);
+        }
+
+        [data-theme="light"] .market-summary .market-card:hover {
+            background: #ffffff;
         }
 
         .market-summary.positive {
@@ -122,6 +194,63 @@
             border: 1px solid rgba(20, 184, 166, 0.35);
             background: rgba(20, 184, 166, 0.08);
             flex-shrink: 0;
+        }
+
+        [data-theme="light"] .market-summary {
+            border-color: rgba(13, 148, 136, 0.22);
+            background: linear-gradient(135deg, rgba(20, 184, 166, 0.1), var(--surface));
+        }
+
+        [data-theme="light"] .market-summary.positive {
+            border-color: rgba(16, 185, 129, 0.35);
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.12), var(--surface));
+        }
+
+        [data-theme="light"] .market-summary.negative {
+            border-color: rgba(239, 68, 68, 0.32);
+            background: linear-gradient(135deg, rgba(239, 68, 68, 0.1), var(--surface));
+        }
+
+        [data-theme="light"] .market-summary-kicker {
+            color: #64748b;
+        }
+
+        [data-theme="light"] .market-summary-btn,
+        [data-theme="light"] .market-summary-pill {
+            background: rgba(255, 255, 255, 0.85);
+        }
+
+        [data-theme="light"] .market-summary-btn:hover {
+            background: var(--surface);
+            color: var(--accent-dark);
+        }
+
+        [data-theme="light"] .market-summary-btn.positive {
+            border-color: rgba(16, 185, 129, 0.4);
+            color: #047857;
+        }
+
+        [data-theme="light"] .market-summary-btn.negative {
+            border-color: rgba(239, 68, 68, 0.38);
+            color: #b91c1c;
+        }
+
+        [data-theme="light"] .market-summary-badge {
+            color: var(--accent-dark);
+            border-color: rgba(13, 148, 136, 0.3);
+            background: rgba(13, 148, 136, 0.1);
+        }
+
+        [data-theme="light"] .market-section-toggle.active {
+            color: var(--accent-dark);
+        }
+
+        [data-theme="light"] .market-card {
+            background: var(--surface);
+        }
+
+        [data-theme="light"] .market-card:hover {
+            background: var(--surface-2);
         }
 
         .market-accordion {
@@ -310,11 +439,12 @@
             display: grid;
             grid-template-columns: repeat(2, minmax(0, 1fr));
             gap: 0.5rem;
-            margin-bottom: 0.85rem;
+            margin-bottom: 0;
         }
 
         .market-selected-row {
-            margin-bottom: 2rem;
+            margin-top: 0.75rem;
+            margin-bottom: 0;
             animation: fadeSlideIn 0.25s ease forwards;
         }
 

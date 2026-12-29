@@ -1,7 +1,8 @@
 /* TickerTalk stylesheet manifest — exact cascade order */
 @import url('/static/styles/base.css?v=29');
 @import url('/static/styles/chat.css?v=29');
-@import url('/static/styles/market-overview.css?v=29');
+@import url('/static/styles/buy-recommendations.css?v=4');
+@import url('/static/styles/market-overview.css?v=33');
 @import url('/static/styles/modal.css?v=29');
 @import url('/static/styles/analysis-card-layout.css?v=29');
 @import url('/static/styles/analysis-card-controls.css?v=29');

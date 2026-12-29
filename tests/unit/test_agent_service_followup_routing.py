@@ -1890,8 +1890,8 @@ def test_frontend_analyze_action_button_wiring_and_cache_busters():
 
     assert "msg.role === 'assistant' && msg.analyzeTicker && !msg.isAnalysis" in index_html
     assert 'class="analyze-action-btn"' in index_html
-    assert "@click=\"sendMessage('Analyze ' + msg.analyzeTicker)\"" in index_html
-    assert "/static/style.css?v=29" in index_html
+    assert '@click="analyzeStock(msg.analyzeTicker)"' in index_html
+    assert "/static/style.css?v=30" in index_html
     assert "/static/components.js?v=17" in index_html
 
     assert ".message-actions" in style_css

@@ -21,12 +21,38 @@ window.createPaperCharts = function createPaperCharts(ctx) {
         inlineCharts.delete(slotKey);
     }
 
+    let analysisModalSeq = 0;
+
     function openAnalysisModal(symbol) {
         if (!symbol || !els.paperAnalysisModal || !els.paperAnalysisModalBody) return;
         const ticker = String(symbol).trim().toUpperCase();
+        const seq = ++analysisModalSeq;
         setText(els.paperAnalysisModalTitle, `Stock Analysis · ${ticker}`);
-        els.paperAnalysisModalBody.innerHTML = `<p class="paper-analysis-modal-loading">Running full analysis for ${ticker}…</p>`;
-        els.paperAnalysisModal.hidden = false;
+
+        if (typeof window.destroyCardCharts === 'function') {
+            window.destroyCardCharts(els.paperAnalysisModalBody);
+        }
+
+        const cardUid = `paper_${seq}_${Date.now().toString(36)}`;
+        const useProgressive = typeof window.buildProgressiveAnalysisCardHtml === 'function';
+        if (useProgressive) {
+            const cached1d = inlinePriceCache.get(`${ticker}:1d`);
+            const initialChartData = (cached1d && Date.now() - cached1d.ts < 60_000 && cached1d.data)
+                ? { ...cached1d.data, period: '1d' }
+                : null;
+            els.paperAnalysisModalBody.innerHTML = window.buildProgressiveAnalysisCardHtml({
+                ticker,
+                cardUid,
+                initialChartData
+            });
+            els.paperAnalysisModal.hidden = false;
+            if (typeof window.initAnalysisCards === 'function') {
+                window.initAnalysisCards(els.paperAnalysisModalBody);
+            }
+        } else {
+            els.paperAnalysisModalBody.innerHTML = `<p class="paper-analysis-modal-loading">Running full analysis for ${ticker}…</p>`;
+            els.paperAnalysisModal.hidden = false;
+        }
 
         fetch(`/api/stock-analysis?ticker=${encodeURIComponent(ticker)}`, {
             headers: { Accept: 'application/json' }
@@ -36,22 +62,41 @@ window.createPaperCharts = function createPaperCharts(ctx) {
                 if (!response.ok || !payload.html) {
                     throw new Error(payload.error || `Analysis failed (HTTP ${response.status}).`);
                 }
-                if (els.paperAnalysisModal.hidden) return;
+                if (els.paperAnalysisModal.hidden || seq !== analysisModalSeq) return;
+                const cardEl = els.paperAnalysisModalBody.querySelector(`[data-progressive-id="${cardUid}"]`);
+                if (cardEl && typeof window.hydrateProgressiveAnalysisCard === 'function') {
+                    const hydrated = window.hydrateProgressiveAnalysisCard(cardEl, payload.html);
+                    if (hydrated) return;
+                }
+                if (typeof window.destroyCardCharts === 'function') {
+                    window.destroyCardCharts(els.paperAnalysisModalBody);
+                }
                 els.paperAnalysisModalBody.innerHTML = payload.html;
                 if (typeof window.initAnalysisCards === 'function') {
                     window.initAnalysisCards(els.paperAnalysisModalBody);
                 }
             })
             .catch(err => {
-                if (els.paperAnalysisModal.hidden) return;
+                if (els.paperAnalysisModal.hidden || seq !== analysisModalSeq) return;
+                const cardEl = els.paperAnalysisModalBody.querySelector(`[data-progressive-id="${cardUid}"]`);
+                if (cardEl && typeof window.failProgressiveAnalysisCard === 'function') {
+                    window.failProgressiveAnalysisCard(cardEl, err.message || 'Unable to load analysis.');
+                    return;
+                }
                 els.paperAnalysisModalBody.innerHTML = `<p class="paper-analysis-modal-error">${err.message || 'Unable to load analysis.'}</p>`;
             });
     }
 
     function closeAnalysisModal() {
+        analysisModalSeq += 1;
         if (!els.paperAnalysisModal) return;
         els.paperAnalysisModal.hidden = true;
-        if (els.paperAnalysisModalBody) els.paperAnalysisModalBody.innerHTML = '';
+        if (els.paperAnalysisModalBody) {
+            if (typeof window.destroyCardCharts === 'function') {
+                window.destroyCardCharts(els.paperAnalysisModalBody);
+            }
+            els.paperAnalysisModalBody.innerHTML = '';
+        }
     }
 
     async function loadInlinePriceChart(slotKey, symbol, period, canvas, statusEl) {

@@ -80,6 +80,27 @@ async function fetchMarketOverview() {
 }
 
 // ===================================================================
+// Buy Recommendations API
+// ===================================================================
+
+async function fetchBuyRecommendations(forceRefresh = false) {
+    try {
+        const url = forceRefresh
+            ? '/api/buy-recommendations?refresh=1'
+            : '/api/buy-recommendations';
+        const response = await fetch(url);
+        if (!response.ok) {
+            console.warn('Buy recommendations fetch failed:', response.status);
+            return null;
+        }
+        return await response.json();
+    } catch (err) {
+        console.warn('Buy recommendations fetch error:', err);
+        return null;
+    }
+}
+
+// ===================================================================
 // Models API
 // ===================================================================
 
