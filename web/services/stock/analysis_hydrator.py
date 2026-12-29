@@ -1,0 +1,354 @@
+"""Stock analysis hydration, chart slicing, and cached technical setup mixin."""
+
+from __future__ import annotations
+
+import math
+import re
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from datetime import timedelta
+from typing import Any, Dict, List, Optional
+
+from core.analysis.technical import analyze_technical, resolve_sector_etf, to_brief_dict
+from core.models.price import PriceHistory as DomainPriceHistory
+from models import StockAnalysis
+from src.agent_improved import build_horizon_summaries
+from utils.cache import ohlcv_cache
+
+from ..formatting_service import FormattingService
+
+# Recommendation engine rating -> horizon badge label
+_HORIZON_LABELS = {"buy": "BUY", "hold": "HOLD", "sell": "SELL"}
+
+
+class AnalysisHydratorMixin:
+    """Hydrate unified StockAnalysisUseCase output into web-layer StockAnalysis payloads."""
+
+    @staticmethod
+    def _extract_company_description(
+        profile: Optional[Dict[str, Any]] = None,
+        quote: Optional[Dict[str, Any]] = None,
+        recommendations: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Build a concise one-line company description from already-fetched profile/quote data."""
+        sources: List[Dict[str, Any]] = []
+        if isinstance(profile, dict):
+            sources.append(profile)
+        if isinstance(quote, dict):
+            qdata = quote.get("data")
+            if isinstance(qdata, dict):
+                sources.append(qdata)
+            sources.append(quote)
+        if isinstance(recommendations, dict):
+            rec_profile = recommendations.get("company_profile")
+            if isinstance(rec_profile, dict):
+                sources.append(rec_profile)
+            fund = recommendations.get("fundamental")
+            if isinstance(fund, dict):
+                sources.append(fund)
+
+        business_summary = None
+        industry = None
+        sector = None
+        for src in sources:
+            if not business_summary:
+                business_summary = (
+                    src.get("business_summary")
+                    or src.get("longBusinessSummary")
+                    or src.get("description")
+                )
+            if not industry:
+                industry = src.get("industry")
+            if not sector:
+                sector = src.get("sector")
+
+        display_desc, _ = FormattingService.build_company_description(
+            business_summary=business_summary,
+            industry=industry,
+            sector=sector,
+        )
+        return display_desc
+
+    def get_analysis(self, ticker: str, company_name: str) -> StockAnalysis:
+        """Get complete stock analysis (leveraging unified use-case)."""
+        unified = self.use_case.run(ticker)
+        if unified.get("error"):
+            quote = self.repository.get_quote(ticker)
+            recommendations = self.repository.get_recommendations(ticker)
+            news = self.repository.get_news(ticker)
+            price_history = self._get_default_chart_price_history(ticker)
+            company_description = self._extract_company_description(
+                quote=quote,
+                recommendations=recommendations,
+            )
+            return StockAnalysis(
+                ticker=ticker,
+                company_name=company_name,
+                quote=quote,
+                recommendations=recommendations,
+                news=news,
+                price_history=price_history,
+                company_description=company_description,
+            )
+
+        quote = unified.get("quote") or self.repository.get_quote(ticker)
+        profile = unified.get("company_profile") or {}
+        if not isinstance(profile, dict):
+            profile = {}
+        legacy = unified.get("legacy_components", {})
+        rec_report = unified.get("recommendation_report")
+
+        short_term = legacy.get("short_term")
+        medium_term = legacy.get("medium_term")
+        long_term = legacy.get("long_term")
+
+        try:
+            if not (short_term and medium_term and long_term) and isinstance(rec_report, dict):
+                horizons = rec_report.get("horizons", {})
+                fundamental = legacy.get("fundamental", {})
+                technical = legacy.get("technical", {})
+                sentiment = legacy.get("sentiment", {})
+
+                f_conf = fundamental.get("confidence", 0) or 0
+                t_conf = technical.get("confidence", 0) or 0
+                s_conf = sentiment.get("confidence", 0) or 0
+
+                summaries = build_horizon_summaries(fundamental, technical, sentiment)
+                horizon_tech_summaries = (
+                    technical.get("horizon_summaries")
+                    if isinstance(technical, dict)
+                    and isinstance(technical.get("horizon_summaries"), dict)
+                    else {}
+                )
+
+                def _apply_horizon_tech(summary_text: str, key: str, label: str) -> str:
+                    if label == "N/A":
+                        return summary_text
+                    h_tech = horizon_tech_summaries.get(key)
+                    if not h_tech:
+                        return summary_text
+                    segments = [
+                        seg.strip() for seg in (summary_text or "").split("|") if seg.strip()
+                    ]
+                    replaced = False
+                    out_segments: List[str] = []
+                    for seg in segments:
+                        if re.match(r"^technical\s*:", seg, flags=re.IGNORECASE):
+                            out_segments.append(f"Technical: {h_tech}")
+                            replaced = True
+                        else:
+                            out_segments.append(seg)
+                    if not replaced:
+                        out_segments.append(f"Technical: {h_tech}")
+                    return " | ".join(out_segments)
+
+                def _term(key: str, confidence: float) -> Dict[str, Any]:
+                    h = horizons[key]
+                    label = _HORIZON_LABELS.get((h.get("rating") or "").lower(), "N/A")
+                    return {
+                        "label": label,
+                        "summary": _apply_horizon_tech(summaries[key], key, label),
+                        "score": h.get("score"),
+                        "confidence": 0 if label == "N/A" else round(confidence, 1),
+                    }
+
+                if horizons.get("short"):
+                    short_term = _term("short", t_conf * 0.8 + s_conf * 0.2)
+                if horizons.get("medium"):
+                    medium_term = _term("medium", f_conf * 0.55 + t_conf * 0.35 + s_conf * 0.10)
+                if horizons.get("long"):
+                    long_term = _term("long", f_conf * 0.8 + t_conf * 0.2)
+        except Exception as e:
+            print(f"[WARN] Failed to derive legacy horizons from unified report: {e}")
+
+        technical_comp = legacy.get("technical")
+        technical_report = unified.get("technical_report")
+        technical_brief = unified.get("technical_brief")
+        if isinstance(technical_comp, dict):
+            if technical_report is None:
+                technical_report = technical_comp.get("technical_report")
+            if technical_brief is None:
+                technical_brief = technical_comp.get("technical_brief")
+            if technical_report is not None and "technical_report" not in technical_comp:
+                technical_comp["technical_report"] = technical_report
+            if technical_brief is not None and "technical_brief" not in technical_comp:
+                technical_comp["technical_brief"] = technical_brief
+
+        recommendations = {
+            "fundamental": legacy.get("fundamental"),
+            "technical": technical_comp,
+            "sentiment": legacy.get("sentiment"),
+            "unified_report": rec_report,
+            "technical_report": technical_report,
+            "technical_brief": technical_brief,
+            "short_term": short_term,
+            "medium_term": medium_term,
+            "long_term": long_term,
+            "company_profile": profile,
+        }
+        news = self.repository.get_news(ticker)
+        price_history = self._get_default_chart_price_history(ticker)
+        ownership = unified.get("ownership") or self.repository.get_ownership_breakdown(ticker)
+        insiders = unified.get("insiders") or self.repository.get_insider_transactions(ticker)
+        dividends = unified.get("dividends") or self.repository.get_dividend_history(ticker)
+        peers = unified.get("peers") or self.repository.get_peer_comparison(ticker)
+        company_description = self._extract_company_description(
+            profile=profile,
+            quote=quote,
+            recommendations=recommendations,
+        )
+
+        return StockAnalysis(
+            ticker=ticker,
+            company_name=company_name,
+            quote=quote,
+            recommendations=recommendations,
+            news=news,
+            price_history=price_history,
+            ownership=ownership,
+            insiders=insiders,
+            dividends=dividends,
+            peers=peers,
+            company_description=company_description,
+            technical_report=technical_report,
+        )
+
+    def _get_default_chart_price_history(self, ticker: str) -> Dict[str, Any]:
+        """Fetch default 1D chart history (with volumes), falling back to 1M if 1D is unavailable."""
+        try:
+            intraday = self.repository.get_price_history(ticker, period="1d")
+        except Exception:
+            intraday = None
+        if isinstance(intraday, dict) and intraday.get("dates") and intraday.get("prices"):
+            return {**intraday, "period": "1d"}
+
+        fallback = self._slice_cached_1mo_price_history(ticker)
+        if not (isinstance(fallback, dict) and fallback.get("dates") and fallback.get("prices")):
+            try:
+                fallback = self.repository.get_price_history(ticker, period="1mo")
+            except Exception:
+                fallback = {}
+        if isinstance(fallback, dict) and fallback.get("dates") and fallback.get("prices"):
+            return {**fallback, "period": "1mo"}
+        return {"dates": [], "prices": [], "volumes": [], "period": "1d"}
+
+    @staticmethod
+    def _slice_cached_1mo_price_history(ticker: str) -> Optional[Dict[str, Any]]:
+        """Slice ~1mo daily chart points (with volumes) from cached 2y OHLCV candles if present."""
+        symbol = (ticker or "").strip().upper()
+        if not symbol:
+            return None
+        cached = ohlcv_cache.get(f"ohlcv:{symbol}:2y")
+        if not isinstance(cached, DomainPriceHistory) or not cached.candles:
+            return None
+        valid_bars = []
+        for candle in cached.candles:
+            try:
+                close = float(candle.close)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(close):
+                continue
+            raw_vol = getattr(candle, "volume", None)
+            vol_val = None
+            if raw_vol is not None:
+                try:
+                    numeric_vol = float(raw_vol)
+                    if math.isfinite(numeric_vol) and numeric_vol >= 0:
+                        vol_val = int(round(numeric_vol))
+                except (TypeError, ValueError):
+                    vol_val = None
+            valid_bars.append((candle.timestamp, round(close, 2), vol_val))
+        if len(valid_bars) < 2:
+            return None
+        valid_bars.sort(key=lambda item: item[0].date())
+        cutoff = valid_bars[-1][0].date() - timedelta(days=31)
+        window = [(ts, price, vol) for ts, price, vol in valid_bars if ts.date() >= cutoff]
+        if len(window) < 2:
+            window = valid_bars[-22:]
+        return {
+            "period": "1mo",
+            "dates": [ts.strftime("%Y-%m-%d") for ts, _, _ in window],
+            "prices": [price for _, price, _ in window],
+            "volumes": [vol for _, _, vol in window],
+        }
+
+    def get_technical_setup(
+        self, ticker: str, *, sector: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Fast, cached daily technical setup without FinBERT or fundamental fetches."""
+        symbol = (ticker or "").strip().upper()
+        if not symbol:
+            return {
+                "ticker": "",
+                "error": "Ticker is required",
+                "technical_report": None,
+                "technical_brief": None,
+            }
+
+        def _fetch_target() -> List[Any]:
+            if hasattr(self.repository, "get_daily_candles"):
+                hist = self.repository.get_daily_candles(symbol, period="2y")
+            else:
+                market = getattr(self.repository, "market_data", None)
+                hist = market.get_price_history(symbol, period="2y") if market else None
+            candles = getattr(hist, "candles", None)
+            return list(candles) if isinstance(candles, (list, tuple)) else []
+
+        def _fetch_bench(bench_sym: str) -> List[Any]:
+            if hasattr(self.repository, "get_benchmark_candles"):
+                hist = self.repository.get_benchmark_candles(bench_sym, period="2y")
+            else:
+                market = getattr(self.repository, "market_data", None)
+                hist = market.get_price_history(bench_sym, period="2y") if market else None
+            candles = getattr(hist, "candles", None)
+            return list(candles) if isinstance(candles, (list, tuple)) else []
+
+        try:
+            target_candles = _fetch_target()
+            sector_etf = resolve_sector_etf(sector)
+            spy_candles: List[Any] = []
+            sector_candles: List[Any] = []
+            vix_candles: List[Any] = []
+
+            if len(target_candles) >= 50:
+                futures: Dict[str, Any] = {}
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    if symbol != "SPY":
+                        futures["spy"] = pool.submit(_fetch_bench, "SPY")
+                    if sector_etf and sector_etf != symbol:
+                        futures["sector"] = pool.submit(_fetch_bench, sector_etf)
+                    if symbol != "^VIX":
+                        futures["vix"] = pool.submit(_fetch_bench, "^VIX")
+                    for key, fut in futures.items():
+                        try:
+                            val = fut.result(timeout=4.0)
+                        except (FuturesTimeoutError, Exception):
+                            val = []
+                        if key == "spy":
+                            spy_candles = val
+                        elif key == "sector":
+                            sector_candles = val
+                        elif key == "vix":
+                            vix_candles = val
+
+            report = analyze_technical(
+                target_candles,
+                symbol=symbol,
+                spy_candles=spy_candles or None,
+                sector_candles=sector_candles or None,
+                vix_candles=vix_candles or None,
+                sector=sector,
+                sector_etf=sector_etf,
+            )
+            return {
+                "ticker": symbol,
+                "technical_report": report.to_dict(),
+                "technical_brief": to_brief_dict(report),
+            }
+        except Exception as exc:
+            return {
+                "ticker": symbol,
+                "error": str(exc),
+                "technical_report": None,
+                "technical_brief": None,
+            }
