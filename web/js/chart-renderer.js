@@ -47,6 +47,8 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
             container.style.height = '316px';
         }
 
+        // Ensure canvas is visible (Chart.js destroy() restores prior inline display style)
+        canvasEl.style.display = 'block';
         canvasEl.style.height = '300px';
         canvasEl.style.maxHeight = '300px';
         let measured = 0;

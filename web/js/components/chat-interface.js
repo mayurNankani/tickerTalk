@@ -46,6 +46,103 @@ function renderMarketPulseReplyHtml(content) {
     return `${mainHtml}${citationsHtml}`;
 }
 
+const CHAT_HISTORY_STORAGE_KEY = 'tickertalk_chat_history_v1';
+
+function isPageReload() {
+    try {
+        if (typeof performance !== 'undefined') {
+            if (typeof performance.getEntriesByType === 'function') {
+                const navEntries = performance.getEntriesByType('navigation');
+                if (navEntries && navEntries.length > 0) {
+                    return navEntries[0].type === 'reload';
+                }
+            }
+            if (performance.navigation && performance.navigation.type === 1) {
+                return true;
+            }
+        }
+    } catch (_) {
+        // Ignore Performance API errors
+    }
+    return false;
+}
+
+function serializeChatHistory(history) {
+    if (!Array.isArray(history)) return [];
+    const serialized = [];
+    for (const msg of history) {
+        if (!msg || typeof msg !== 'object') continue;
+        if (msg.isPendingAnalysis) continue;
+        const role = msg.role === 'user' ? 'user' : 'assistant';
+        const content = typeof msg._hydratedHtml === 'string' && msg._hydratedHtml
+            ? msg._hydratedHtml
+            : (typeof msg.content === 'string' ? msg.content : '');
+        const entry = { role, content };
+        if (msg.isAnalysis) entry.isAnalysis = true;
+        if (msg.isMarketPulse) entry.isMarketPulse = true;
+        if (typeof msg.marketPulseHtml === 'string' && msg.marketPulseHtml) {
+            entry.marketPulseHtml = msg.marketPulseHtml;
+        }
+        if (Array.isArray(msg.toolUpdates) && msg.toolUpdates.length > 0) {
+            entry.toolUpdates = msg.toolUpdates;
+        }
+        if (typeof msg.analyzeTicker === 'string' && msg.analyzeTicker) {
+            entry.analyzeTicker = msg.analyzeTicker;
+        }
+        serialized.push(entry);
+    }
+    return serialized;
+}
+
+function readStoredChatHistory() {
+    try {
+        if (typeof sessionStorage === 'undefined') return [];
+        const raw = sessionStorage.getItem(CHAT_HISTORY_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+        return [];
+    }
+}
+
+function saveStoredChatHistory(history) {
+    try {
+        if (typeof sessionStorage === 'undefined') return;
+        let payload = serializeChatHistory(history);
+        if (!payload.length) {
+            sessionStorage.removeItem(CHAT_HISTORY_STORAGE_KEY);
+            return;
+        }
+        try {
+            sessionStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(payload));
+        } catch (_) {
+            // If sessionStorage quota is exceeded, drop oldest messages and retry
+            while (payload.length > 2) {
+                payload = payload.slice(2);
+                try {
+                    sessionStorage.setItem(CHAT_HISTORY_STORAGE_KEY, JSON.stringify(payload));
+                    return;
+                } catch (_inner) {
+                    // Continue trimming
+                }
+            }
+        }
+    } catch (_) {
+        // Ignore storage write errors
+    }
+}
+
+function clearStoredChatHistory() {
+    try {
+        if (typeof sessionStorage !== 'undefined') {
+            sessionStorage.removeItem(CHAT_HISTORY_STORAGE_KEY);
+        }
+    } catch (_) {
+        // Ignore storage clear errors
+    }
+}
+
 // ===================================================================
 // Chat Interface Component
 // ===================================================================
@@ -54,6 +151,7 @@ Alpine.data('chatInterface', () => ({
     chatHistory: [],
     input: '',
     loading: false,
+    pendingProgressiveId: null,
     requestController: null,
     availableModels: [...DEFAULT_MODELS],
     modelSelect: DEFAULT_MODELS[0].id,
@@ -139,8 +237,31 @@ Alpine.data('chatInterface', () => ({
         });
     },
     
+    persistChatHistory() {
+        saveStoredChatHistory(this.chatHistory);
+    },
+
     init() {
         this.loadModels();
+
+        const isPaperPage = Boolean(
+            document.body && document.body.classList.contains('paper-page')
+        );
+        if (!isPaperPage) {
+            if (isPageReload()) {
+                clearStoredChatHistory();
+                fetch('/chat/reset', { method: 'POST' }).catch(() => {});
+            } else {
+                const restored = readStoredChatHistory();
+                if (restored.length > 0) {
+                    this.chatHistory = restored;
+                    this.$nextTick(() => {
+                        try { if (typeof initAnalysisCards === 'function') initAnalysisCards(); } catch (e) { console.warn('initAnalysisCards failed', e); }
+                        try { if (typeof initCollapsibles === 'function') initCollapsibles(); } catch (e) { console.warn('initCollapsibles failed', e); }
+                    });
+                }
+            }
+        }
 
         // Focus input on load and sync initial select value after x-for renders
         this.$nextTick(() => {
@@ -153,10 +274,133 @@ Alpine.data('chatInterface', () => ({
         
         // Listen for analyze-stock events from modal
         window.addEventListener('analyze-stock', (e) => {
-            if (e.detail) {
-                this.sendMessage(`Analyze ${e.detail}`);
+            if (!e.detail) return;
+            if (typeof e.detail === 'string') {
+                this.analyzeStock(e.detail);
+            } else if (typeof e.detail === 'object' && e.detail.symbol) {
+                this.analyzeStock(e.detail.symbol, e.detail.stock || null);
             }
         });
+    },
+
+    async analyzeStock(symbol, stockMeta = null) {
+        const ticker = String(symbol || '').trim().toUpperCase();
+        if (!ticker || this.loading) return;
+
+        // Fall back to regular sendMessage if progressive helper isn't loaded
+        if (typeof window.buildProgressiveAnalysisCardHtml !== 'function') {
+            return this.sendMessage(`Analyze ${ticker}`);
+        }
+
+        const userMessage = `Analyze ${ticker}`;
+        this.input = '';
+        this.chatHistory.push({ role: 'user', content: userMessage });
+        this.persistChatHistory();
+        this.clearEmptyState();
+
+        // Snapshot history ending at the user message before pushing the progressive card
+        const requestHistory = this.chatHistory.filter(m => !m.isPendingAnalysis);
+
+        const cardUid = `prog_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+        const placeholderHtml = window.buildProgressiveAnalysisCardHtml({
+            ticker,
+            cardUid,
+            stockMeta
+        });
+
+        const pendingMsg = {
+            role: 'assistant',
+            content: placeholderHtml,
+            isAnalysis: true,
+            isPendingAnalysis: true,
+            progressiveId: cardUid,
+            toolUpdates: []
+        };
+        this.chatHistory.push(pendingMsg);
+
+        this.loading = true;
+        this.pendingProgressiveId = cardUid;
+        this.requestController = new AbortController();
+
+        this.$nextTick(() => {
+            try { if (typeof initAnalysisCards === 'function') initAnalysisCards(); } catch (e) { console.warn('initAnalysisCards failed', e); }
+            this.scrollToBottom();
+        });
+
+        try {
+            const data = await sendChatMessage(
+                requestHistory,
+                this.modelSelect,
+                this.requestController.signal
+            );
+
+            const cardEl = document.querySelector(`[data-progressive-id="${cardUid}"]`);
+            if (data && data.analysis_html && cardEl && typeof window.hydrateProgressiveAnalysisCard === 'function') {
+                const hydrated = window.hydrateProgressiveAnalysisCard(cardEl, data.analysis_html);
+                if (hydrated) {
+                    pendingMsg._hydratedHtml = data.analysis_html;
+                    pendingMsg.toolUpdates = data.tool_updates || [];
+                    pendingMsg.isPendingAnalysis = false;
+                    this.persistChatHistory();
+                    this.$nextTick(() => {
+                        try { if (typeof initCollapsibles === 'function') initCollapsibles(); } catch (e) { console.warn('initCollapsibles failed', e); }
+                    });
+                    return;
+                }
+            }
+
+            // Fallback: backend returned a non-card reply (e.g. text, error, or market pulse)
+            if (cardEl && typeof window.destroyCardCharts === 'function') {
+                window.destroyCardCharts(cardEl);
+            }
+            const idx = this.chatHistory.indexOf(pendingMsg);
+            if (idx !== -1) {
+                this.chatHistory.splice(idx, 1);
+            }
+            this.handleChatResponse(data || {});
+        } catch (error) {
+            const cardEl = document.querySelector(`[data-progressive-id="${cardUid}"]`);
+            pendingMsg.isPendingAnalysis = false;
+            if (error && error.name === 'AbortError') {
+                if (cardEl && typeof window.failProgressiveAnalysisCard === 'function') {
+                    window.failProgressiveAnalysisCard(cardEl, 'Analysis stopped.', { isAborted: true });
+                    pendingMsg._hydratedHtml = '<span style="color: var(--text-2);">Processing stopped.</span>';
+                    pendingMsg.isAnalysis = false;
+                } else {
+                    const idx = this.chatHistory.indexOf(pendingMsg);
+                    if (idx !== -1) this.chatHistory.splice(idx, 1);
+                    this.chatHistory.push({
+                        role: 'assistant',
+                        content: '<span style="color: var(--text-2);">Processing stopped.</span>'
+                    });
+                }
+            } else {
+                console.error('Error:', error);
+                if (cardEl && typeof window.failProgressiveAnalysisCard === 'function') {
+                    window.failProgressiveAnalysisCard(
+                        cardEl,
+                        'Sorry, something went wrong loading the full analysis. Please try again.'
+                    );
+                    pendingMsg._hydratedHtml = '<span style="color: #e74c3c;">Sorry, something went wrong loading the full analysis. Please try again.</span>';
+                    pendingMsg.isAnalysis = false;
+                } else {
+                    const idx = this.chatHistory.indexOf(pendingMsg);
+                    if (idx !== -1) this.chatHistory.splice(idx, 1);
+                    this.chatHistory.push({
+                        role: 'assistant',
+                        content: '<span style="color: #e74c3c;">Sorry, something went wrong. Please try again.</span>'
+                    });
+                }
+            }
+            this.persistChatHistory();
+        } finally {
+            this.loading = false;
+            this.pendingProgressiveId = null;
+            this.requestController = null;
+            this.$nextTick(() => {
+                this.$refs.chatInput?.focus();
+            });
+        }
     },
     
     async sendMessage(message = null) {
@@ -168,6 +412,7 @@ Alpine.data('chatInterface', () => ({
         
         // Add user message
         this.chatHistory.push({ role: 'user', content: userMessage });
+        this.persistChatHistory();
         this.clearEmptyState();
         
         // Show loading
@@ -198,6 +443,7 @@ Alpine.data('chatInterface', () => ({
                     content: '<span style="color: #e74c3c;">Sorry, something went wrong. Please try again.</span>'
                 });
             }
+            this.persistChatHistory();
         } finally {
             this.loading = false;
             this.requestController = null;
@@ -280,6 +526,7 @@ Alpine.data('chatInterface', () => ({
             }
 
             this.chatHistory = [];
+            clearStoredChatHistory();
             this.indexInput = '';
             this.indexSuggestionsOpen = false;
             try { await fetch('/chat/reset', { method: 'POST' }); } catch (_) {}
@@ -301,6 +548,7 @@ Alpine.data('chatInterface', () => ({
                 isAnalysis: true,
                 toolUpdates: data.tool_updates
             });
+            this.persistChatHistory();
             // Initialize analysis cards and collapsible sections after DOM update
             this.$nextTick(() => {
                 try { if (typeof initAnalysisCards === 'function') initAnalysisCards(); } catch (e) { console.warn('initAnalysisCards failed', e); }
@@ -316,6 +564,7 @@ Alpine.data('chatInterface', () => ({
                 toolUpdates: data.tool_updates || [],
                 analyzeTicker: ''
             });
+            this.persistChatHistory();
             this.$nextTick(() => this.scrollToBottom());
             return;
         }
@@ -328,6 +577,7 @@ Alpine.data('chatInterface', () => ({
                 toolUpdates: data.tool_updates,
                 analyzeTicker: (typeof data.analyze_ticker === 'string' ? data.analyze_ticker.trim() : '')
             });
+            this.persistChatHistory();
             this.$nextTick(() => this.scrollToBottom());
         } else if (data.reply && data.analysis_html) {
             // Store reply but don't display if analysis already shown
@@ -344,6 +594,7 @@ Alpine.data('chatInterface', () => ({
     reset() {
         if (this.loading) return;
         this.chatHistory = [];
+        clearStoredChatHistory();
         this.input = '';
         fetch('/chat/reset', { method: 'POST' }).catch(() => {});
         this.$nextTick(() => {

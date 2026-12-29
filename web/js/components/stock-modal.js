@@ -157,12 +157,15 @@ Alpine.data('stockModal', () => ({
     },
     
     async analyze() {
+        const stockSnapshot = this.currentStock ? { ...this.currentStock } : null;
         const symbol = this.stock.symbol;
         this.close();
         // Wait for next tick to ensure modal is closed
         await this.$nextTick();
         // Dispatch custom event that chat interface will listen to
-        window.dispatchEvent(new CustomEvent('analyze-stock', { detail: symbol }));
+        window.dispatchEvent(new CustomEvent('analyze-stock', {
+            detail: { symbol, stock: stockSnapshot }
+        }));
     }
 }));
 };

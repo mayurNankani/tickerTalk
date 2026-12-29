@@ -219,6 +219,8 @@ async function loadChartData(chartId, ticker, period, triggeringBtn = null) {
             if (levels && containerEl) {
                 ensureLevelsToggleButton(containerEl, levels);
             }
+            if (loading) loading.style.display = 'none';
+            if (canvas) canvas.style.display = 'block';
             renderChart(chartId, safeDates, safePrices, period, 0, safeVolumes);
             updateChartDelta(chartId, safePrices, period);
 

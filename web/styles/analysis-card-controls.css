@@ -621,3 +621,172 @@
         .detail-panel .news-card {
             background: var(--surface);
         }
+
+        /* === PROGRESSIVE ANALYSIS CARD LOADING STATES === */
+        .progressive-skeleton-bar {
+            display: inline-block;
+            border-radius: 6px;
+            background: linear-gradient(
+                90deg,
+                var(--surface-3) 25%,
+                rgba(148, 163, 184, 0.22) 50%,
+                var(--surface-3) 75%
+            );
+            background-size: 200% 100%;
+            animation: ownershipShimmer 1.3s ease-in-out infinite;
+        }
+
+        .stock-header-price-skeleton {
+            gap: 6px;
+            cursor: default;
+        }
+
+        .progressive-price-bar {
+            width: 86px;
+            height: 20px;
+        }
+
+        .progressive-delta-bar {
+            width: 68px;
+            height: 13px;
+        }
+
+        .stock-company-desc-skeleton {
+            margin: -0.25rem 0 0.85rem 0;
+        }
+
+        .progressive-desc-bar {
+            width: 72%;
+            max-width: 460px;
+            height: 14px;
+        }
+
+        .progressive-delta-pending {
+            color: var(--text-3);
+            font-weight: 500;
+        }
+
+        .rec-section-loading .rec-section-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            margin-bottom: 0.45rem;
+        }
+
+        .progressive-loading-pill {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.14rem 0.5rem;
+            border-radius: var(--radius-full);
+            font-size: 0.7rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+            color: var(--accent);
+            background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+            border: 1px solid rgba(20, 184, 166, 0.28);
+            white-space: nowrap;
+        }
+
+        .horizon-skeleton-row {
+            pointer-events: none;
+            cursor: default;
+            opacity: 0.85;
+        }
+
+        .horizon-skeleton-badge {
+            width: 82px;
+            height: 22px;
+            border-radius: var(--radius-full);
+        }
+
+        .progressive-analysis-sections {
+            margin-top: 0.9rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.65rem;
+        }
+
+        .progressive-status-line {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-size: 0.8rem;
+            color: var(--text-2);
+        }
+
+        .progressive-status-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: var(--accent);
+            flex-shrink: 0;
+            animation: progressivePulse 1.2s ease-in-out infinite;
+        }
+
+        @keyframes progressivePulse {
+            0%, 100% { opacity: 0.35; transform: scale(0.88); }
+            50% { opacity: 1; transform: scale(1.12); }
+        }
+
+        .progressive-section-skeleton {
+            display: flex;
+            flex-direction: column;
+            gap: 0.45rem;
+            padding: 0.75rem 0.9rem;
+            border-radius: var(--radius-md);
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+        }
+
+        .progressive-heading-bar {
+            width: 150px;
+            height: 14px;
+        }
+
+        .progressive-body-bar {
+            width: 100%;
+            height: 12px;
+        }
+
+        .progressive-body-bar.short {
+            width: 64%;
+        }
+
+        .progressive-tabs-skeleton {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.45rem;
+        }
+
+        .progressive-tab-pill {
+            width: 86px;
+            height: 28px;
+            border-radius: var(--radius-full);
+        }
+
+        .progressive-notice {
+            margin: 0.5rem 0 0 0;
+            font-size: 0.84rem;
+            line-height: 1.45;
+        }
+
+        .progressive-notice-muted {
+            color: var(--text-2);
+        }
+
+        .progressive-notice-error {
+            color: #ef4444;
+        }
+
+        .stock-card.analysis-hydrated > .rec-section-wrap,
+        .stock-card.analysis-hydrated .rec-section,
+        .stock-card.analysis-hydrated .tech-setup-section,
+        .stock-card.analysis-hydrated .detail-tabs-section {
+            animation: analysisReveal 0.24s ease-out;
+        }
+
+        @keyframes analysisReveal {
+            from { opacity: 0.35; transform: translateY(3px); }
+            to { opacity: 1; transform: translateY(0); }
+        }

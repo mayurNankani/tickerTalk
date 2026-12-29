@@ -10,6 +10,10 @@ import urllib.request
 from flask import Blueprint, request, jsonify, Response
 from services import StockAnalysisService
 from services.formatting_service import FormattingService
+from services.stock.buy_recommendations import (
+    get_buy_recommendations_payload,
+    start_buy_recommendations_refresh_worker,
+)
 from utils.cache import TTLCache
 
 
@@ -224,6 +228,19 @@ def init_api_routes(stock_service: StockAnalysisService, llm_service=None):
                 return jsonify(refreshed)
 
             return jsonify({'error': 'Unable to fetch market overview right now'}), 503
+        except Exception as e:
+            return jsonify({'error': str(e)}), 500
+
+    @api_bp.route('/buy-recommendations', methods=['GET'])
+    def get_buy_recommendations():
+        """Return multi-horizon (short/medium/long) Buy recommendations."""
+        try:
+            force_refresh = request.args.get('refresh', '').strip().lower() in {'1', 'true', 'yes'}
+            payload = get_buy_recommendations_payload(
+                stock_service,
+                force_refresh=force_refresh,
+            )
+            return jsonify(payload), 200
         except Exception as e:
             return jsonify({'error': str(e)}), 500
 

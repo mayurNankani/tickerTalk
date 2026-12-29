@@ -62,6 +62,9 @@ class Config:
     MARKET_OVERVIEW_PRELOAD = os.getenv('MARKET_OVERVIEW_PRELOAD', 'True').lower() == 'true'
     MARKET_OVERVIEW_CACHE_SECONDS = int(os.getenv('MARKET_OVERVIEW_CACHE_SECONDS', '120'))
     MARKET_OVERVIEW_REFRESH_SECONDS = int(os.getenv('MARKET_OVERVIEW_REFRESH_SECONDS', '90'))
+    BUY_RECS_PRELOAD = os.getenv('BUY_RECS_PRELOAD', 'True').lower() == 'true'
+    BUY_RECS_CACHE_SECONDS = int(os.getenv('BUY_RECS_CACHE_SECONDS', '900'))
+    BUY_RECS_REFRESH_SECONDS = int(os.getenv('BUY_RECS_REFRESH_SECONDS', '900'))
 
     @classmethod
     def ollama_tags_url(cls, ollama_url: str | None = None) -> str:

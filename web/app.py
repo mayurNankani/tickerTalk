@@ -99,6 +99,26 @@ def create_app(config_object=None):
                     "[INFO] Market overview background refresh started "
                     f"(every {config_object.MARKET_OVERVIEW_REFRESH_SECONDS}s)."
                 )
+
+    if getattr(config_object, "BUY_RECS_PRELOAD", False):
+        should_start_buy_recs_worker = not _is_reloader_parent(config_object)
+        if should_start_buy_recs_worker:
+            from services.stock.buy_recommendations import (
+                start_buy_recommendations_refresh_worker,
+            )
+
+            cache_secs = getattr(config_object, "BUY_RECS_CACHE_SECONDS", 900)
+            refresh_secs = getattr(config_object, "BUY_RECS_REFRESH_SECONDS", 900)
+            started_recs = start_buy_recommendations_refresh_worker(
+                stock_service,
+                cache_seconds=cache_secs,
+                refresh_interval_seconds=refresh_secs,
+            )
+            if started_recs:
+                print(
+                    "[INFO] Buy recommendations background refresh started "
+                    f"(every {refresh_secs}s)."
+                )
     
     return app
 

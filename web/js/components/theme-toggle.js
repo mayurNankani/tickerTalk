@@ -7,16 +7,48 @@ window.registerThemeToggleComponent = function registerThemeToggleComponent() {
 // Theme Toggle Component
 // ===================================================================
 
+const THEME_STORAGE_KEY = 'tickertalk_theme';
+
+function readStoredTheme() {
+    try {
+        const saved = localStorage.getItem(THEME_STORAGE_KEY);
+        if (saved === 'light' || saved === 'dark') {
+            return saved;
+        }
+    } catch (_) {
+        // Ignore storage access errors (e.g. private browsing restrictions)
+    }
+    return document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+}
+
+function saveStoredTheme(theme) {
+    try {
+        localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch (_) {
+        // Ignore storage write errors
+    }
+}
+
 Alpine.data('themeToggle', () => ({
-    theme: 'dark',
+    theme: readStoredTheme(),
     
     init() {
+        this.theme = readStoredTheme();
         document.documentElement.setAttribute('data-theme', this.theme);
+        window.addEventListener('storage', (event) => {
+            if (event.key !== THEME_STORAGE_KEY) return;
+            if (event.newValue === 'light' || event.newValue === 'dark') {
+                this.theme = event.newValue;
+                document.documentElement.setAttribute('data-theme', this.theme);
+                this.updateChartColors();
+            }
+        });
     },
     
     toggle() {
         this.theme = this.theme === 'dark' ? 'light' : 'dark';
         document.documentElement.setAttribute('data-theme', this.theme);
+        saveStoredTheme(this.theme);
         
         // Update any existing charts
         this.updateChartColors();
