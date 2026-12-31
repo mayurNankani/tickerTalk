@@ -322,7 +322,12 @@ class TestStockAnalysisUseCaseTechnicalIntegration:
         # Sub-scores must be distinct across horizons (not a single duplicated scalar)
         assert len({h_tech["short"], h_tech["medium"], h_tech["long"]}) >= 2
 
-        # Every horizon composite & rating must match untouched recommendation_engine math
+        # Every horizon composite & rating must match recommendation_engine math
+        leg_comp = presentation["legacy_components"]
+        f_conf = leg_comp["fundamental"].get("confidence")
+        t_conf = leg_comp["technical"].get("confidence")
+        s_has = bool(leg_comp["sentiment"].get("has_data", False))
+        s_conf = leg_comp["sentiment"].get("confidence") if s_has else None
         for horizon in ("short", "medium", "long"):
             expected_comp = round(
                 compute_weighted_score(
@@ -331,6 +336,10 @@ class TestStockAnalysisUseCaseTechnicalIntegration:
                         fundamental=74.0,
                         technical=float(h_tech[horizon]),
                         sentiment=62.0,
+                        sentiment_has_data=s_has,
+                        fundamental_confidence=f_conf,
+                        technical_confidence=t_conf,
+                        sentiment_confidence=s_conf,
                     ),
                 ),
                 2,
@@ -428,7 +437,8 @@ class TestStockAnalysisUseCaseTechnicalIntegration:
         pres_b = use_case_b.run("NEWIPO")
         assert pres_b["recommendation_report"]["horizons"]["short"]["rating"] == "n/a"
         assert pres_b["recommendation_report"]["horizons"]["short"]["score"] is None
-        assert pres_b["recommendation_report"]["horizons"]["medium"]["rating"] != "n/a"
+        assert pres_b["recommendation_report"]["horizons"]["medium"]["rating"] == "n/a"
+        assert pres_b["recommendation_report"]["horizons"]["long"]["rating"] != "n/a"
 
 
 # ---------------------------------------------------------------------------

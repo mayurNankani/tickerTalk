@@ -2,11 +2,25 @@
 
 from __future__ import annotations
 
+import html
+import math
 import re
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
 from .constants import RULES_DISCLAIMER
+
+
+def _confidence_tier(confidence: Any) -> Optional[str]:
+    if not isinstance(confidence, (int, float)) or isinstance(confidence, bool):
+        return None
+    if not math.isfinite(confidence) or confidence <= 0:
+        return None
+    if confidence >= 75.0:
+        return "High"
+    if confidence >= 45.0:
+        return "Mod"
+    return "Low"
 
 
 class FormattingRecommendationsMixin:
@@ -249,7 +263,7 @@ class FormattingRecommendationsMixin:
                 "Short-term (1 week)",
                 "Short-term",
                 "1W",
-                short.get("label", "N/A"),
+                short,
                 "",
                 short_tech,
                 short_sentiment,
@@ -259,7 +273,7 @@ class FormattingRecommendationsMixin:
                 "Medium-term (3 months)",
                 "Medium-term",
                 "3M",
-                medium.get("label", "N/A"),
+                medium,
                 medium_fund,
                 medium_tech,
                 medium_sentiment,
@@ -269,7 +283,7 @@ class FormattingRecommendationsMixin:
                 "Long-term (6-12 months)",
                 "Long-term",
                 "6-12M",
-                long.get("label", "N/A"),
+                long,
                 long_fund,
                 long_tech,
                 long_sentiment,
@@ -278,8 +292,88 @@ class FormattingRecommendationsMixin:
 
         buttons_html: List[str] = []
         panels_html: List[str] = []
-        for key, term_full, term_short, window_short, label, fund_s, tech_s, sent_s in horizons:
+        for key, term_full, term_short, window_short, h_obj, fund_s, tech_s, sent_s in horizons:
+            label = h_obj.get("label", "N/A") if isinstance(h_obj, dict) else "N/A"
+            raw_score = h_obj.get("score") if isinstance(h_obj, dict) else None
+            score_num = (
+                float(raw_score)
+                if isinstance(raw_score, (int, float))
+                and not isinstance(raw_score, bool)
+                and math.isfinite(raw_score)
+                else None
+            )
+            conf_raw = h_obj.get("confidence") if isinstance(h_obj, dict) else None
+            conf_tier = _confidence_tier(conf_raw)
+            eff_weights = (
+                h_obj.get("effective_weights")
+                if isinstance(h_obj, dict) and isinstance(h_obj.get("effective_weights"), dict)
+                else None
+            )
+            sub_scores = (
+                h_obj.get("sub_scores")
+                if isinstance(h_obj, dict) and isinstance(h_obj.get("sub_scores"), dict)
+                else None
+            )
+            guardrail = (
+                str(h_obj.get("guardrail") or "").strip() if isinstance(h_obj, dict) else ""
+            )
+
             badge_html = self.heatmap(label)
+            score_pill_html = (
+                f'<span class="horizon-btn-score">{round(score_num)}/100</span>'
+                if score_num is not None
+                else ""
+            )
+            conf_pill_html = (
+                f'<span class="horizon-btn-conf conf-{conf_tier.lower()}" '
+                f'title="Data coverage confidence: {round(float(conf_raw))}%">{conf_tier}</span>'
+                if conf_tier is not None and score_num is not None
+                else ""
+            )
+
+            # Build compact score breakdown strip inside expandable panel
+            breakdown_html = ""
+            if score_num is not None:
+                parts: List[str] = []
+                weight_labels = {"fundamental": "Fund", "technical": "Tech", "sentiment": "Sent"}
+                if eff_weights:
+                    for comp_key in ("fundamental", "technical", "sentiment"):
+                        w = eff_weights.get(comp_key)
+                        if w and w > 0:
+                            s_val = sub_scores.get(comp_key) if sub_scores else None
+                            s_txt = f" {round(float(s_val))}" if isinstance(s_val, (int, float)) else ""
+                            parts.append(f"{weight_labels[comp_key]}{s_txt} ({round(w * 100)}%)")
+                formula_str = " · ".join(parts)
+                renorm_note = (
+                    " · Sentiment N/A (re-normalized)"
+                    if key in ("short", "medium")
+                    and eff_weights is not None
+                    and not eff_weights.get("sentiment")
+                    else ""
+                )
+                conf_detail = (
+                    f'<span class="horizon-panel-conf conf-{conf_tier.lower()}">{conf_tier} conf ({round(float(conf_raw))}%)</span>'
+                    if conf_tier is not None
+                    else ""
+                )
+                guardrail_html = (
+                    f'<div class="horizon-guardrail-note">⚠ {html.escape(guardrail, quote=True)}</div>'
+                    if guardrail
+                    else ""
+                )
+                breakdown_html = (
+                    '<div class="horizon-score-strip">'
+                    f'<span class="horizon-panel-score">Score {score_num:.1f}/100</span>'
+                    + (
+                        f'<span class="horizon-panel-formula">{html.escape(formula_str + renorm_note, quote=True)}</span>'
+                        if formula_str
+                        else ""
+                    )
+                    + conf_detail
+                    + "</div>"
+                    + guardrail_html
+                )
+
             reasons_html = self._build_horizon_reasons_html(
                 term_full,
                 fundamental_summary=fund_s,
@@ -295,9 +389,11 @@ class FormattingRecommendationsMixin:
                 '<span class="horizon-btn-top">'
                 f'<span class="horizon-btn-term">{term_short}</span>'
                 f'<span class="horizon-btn-window">{window_short}</span>'
+                f"{score_pill_html}"
                 "</span>"
                 '<span class="horizon-btn-bottom">'
                 f"{badge_html}"
+                f"{conf_pill_html}"
                 '<span class="horizon-btn-chevron" aria-hidden="true">'
                 '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
                 '<polyline points="6 9 12 15 18 9"></polyline>'
@@ -308,7 +404,7 @@ class FormattingRecommendationsMixin:
             )
             panels_html.append(
                 f'<div id="panel_{uid}_{key}" class="horizon-panel" role="tabpanel" '
-                f'aria-labelledby="tab_{uid}_{key}" hidden>{reasons_html}</div>'
+                f'aria-labelledby="tab_{uid}_{key}" hidden>{breakdown_html}{reasons_html}</div>'
             )
 
         disclaimer_popover = (

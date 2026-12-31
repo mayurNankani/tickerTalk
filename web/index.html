@@ -502,7 +502,7 @@
             <div class="recs-section-host" x-data="buyRecommendations()">
                 <section class="bento-card bento-ideas" aria-labelledby="recsSectionTitle">
                     <div class="bento-card-header">
-                        <h2 id="recsSectionTitle" class="bento-card-kicker">AI Ideas · 1W–12M</h2>
+                        <h2 id="recsSectionTitle" class="bento-card-kicker">AI Picks · 1W–12M</h2>
                         <div class="buy-recs-meta">
                             <span class="buy-recs-updated" x-show="updatedLabel" x-text="updatedLabel"></span>
                             <span class="buy-recs-updated buy-recs-status-pill"
@@ -568,6 +568,14 @@
                         <p class="buy-recs-subtitle">
                             Multi-horizon buy ideas (1W–12M) scored on technicals, fundamentals &amp; news — separate from TickerTradeLab's 30-min intraday paper trading.
                         </p>
+
+                        <template x-if="marketRegime">
+                            <div class="buy-recs-regime-banner" :class="'regime-' + marketRegime.regime">
+                                <span class="buy-recs-regime-pill" x-text="'Market Regime: ' + marketRegime.label"></span>
+                                <span class="buy-recs-regime-metrics" x-show="marketRegimeSummary" x-text="marketRegimeSummary"></span>
+                                <span class="buy-recs-regime-note" x-show="marketRegime.note" x-text="marketRegime.note"></span>
+                            </div>
+                        </template>
 
                         <div class="buy-recs-tabs-bar">
                             <div class="buy-recs-tablist" role="tablist" aria-label="Buy recommendation horizons">
@@ -659,6 +667,13 @@
                                                             <span class="buy-rec-change"
                                                                   :class="item.change_percent >= 0 ? 'positive' : 'negative'"
                                                                   x-text="formatChange(item.change_percent)"></span>
+                                                        </div>
+
+                                                        <div class="buy-rec-tags-row" x-show="item.sector || (item.risk_flags && item.risk_flags.length)">
+                                                            <span class="buy-rec-sector-tag" x-show="item.sector" x-text="item.sector"></span>
+                                                            <template x-for="rf in (item.risk_flags || []).slice(0, 2)" :key="rf.code">
+                                                                <span class="buy-rec-risk-tag" :class="'sev-' + (rf.severity || 'medium')" x-text="'⚠ ' + rf.label"></span>
+                                                            </template>
                                                         </div>
 
                                                         <p class="buy-rec-rationale" x-text="item.rationale"></p>
@@ -762,8 +777,59 @@
                                     </template>
 
                                     <template x-if="activeItems.length === 0">
-                                        <div class="buy-recs-state-box" role="status">
-                                            <span>No tracked stocks currently meet the Buy threshold (score ≥ 70) for this horizon.</span>
+                                        <div>
+                                            <div class="buy-recs-state-box" role="status">
+                                                <span>No tracked stocks currently meet the Buy threshold (score ≥ 70) for this horizon.</span>
+                                            </div>
+                                            <template x-if="activeWatchlistItems.length > 0">
+                                                <div>
+                                                    <div class="buy-recs-watchlist-heading">Watchlist — Approaching Buy Threshold (60–69)</div>
+                                                    <div class="buy-recs-grid">
+                                                        <template x-for="item in activeWatchlistItems" :key="'watch-' + activeHorizon + '-' + item.symbol">
+                                                            <article class="buy-rec-card"
+                                                                     role="button"
+                                                                     tabindex="0"
+                                                                     @click="analyzePick(item)"
+                                                                     @keydown.enter.self.prevent="analyzePick(item)">
+                                                                <div class="buy-rec-card-head">
+                                                                    <div class="buy-rec-identity">
+                                                                        <img class="buy-rec-logo"
+                                                                             :src="item.logo_url"
+                                                                             :alt="item.symbol"
+                                                                             loading="lazy"
+                                                                             @error="$el.style.display='none'"/>
+                                                                        <div class="buy-rec-symbol-wrap">
+                                                                            <div class="buy-rec-symbol" x-text="item.symbol"></div>
+                                                                            <div class="buy-rec-name" :title="item.name" x-text="item.name"></div>
+                                                                        </div>
+                                                                    </div>
+                                                                    <span class="buy-rec-badge is-watchlist" x-text="'◆ WATCH · ' + Math.round(item.score)"></span>
+                                                                </div>
+                                                                <div class="buy-rec-price-row">
+                                                                    <span class="buy-rec-price" x-text="formatPrice(item.price)"></span>
+                                                                    <span class="buy-rec-change"
+                                                                          :class="item.change_percent >= 0 ? 'positive' : 'negative'"
+                                                                          x-text="formatChange(item.change_percent)"></span>
+                                                                </div>
+                                                                <div class="buy-rec-tags-row" x-show="item.sector">
+                                                                    <span class="buy-rec-sector-tag" x-text="item.sector"></span>
+                                                                </div>
+                                                                <p class="buy-rec-rationale" x-text="item.rationale"></p>
+                                                                <div class="buy-rec-footer">
+                                                                    <div class="buy-rec-pills">
+                                                                        <template x-for="pill in subScorePills(item)" :key="pill.label">
+                                                                            <span class="buy-rec-pill" x-text="pill.label + ' ' + pill.value"></span>
+                                                                        </template>
+                                                                    </div>
+                                                                    <button type="button"
+                                                                            class="buy-rec-cta"
+                                                                            @click.stop="analyzePick(item)">Analyze →</button>
+                                                                </div>
+                                                            </article>
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                            </template>
                                         </div>
                                     </template>
                                 </div>
@@ -785,6 +851,14 @@
                         <p class="buy-recs-subtitle">
                             For existing holdings: multi-horizon sell/trim signals (1W–12M) scored on technicals, fundamentals &amp; news.
                         </p>
+
+                        <template x-if="marketRegime">
+                            <div class="buy-recs-regime-banner" :class="'regime-' + marketRegime.regime">
+                                <span class="buy-recs-regime-pill" x-text="'Market Regime: ' + marketRegime.label"></span>
+                                <span class="buy-recs-regime-metrics" x-show="marketRegimeSummary" x-text="marketRegimeSummary"></span>
+                                <span class="buy-recs-regime-note" x-show="marketRegime.note" x-text="marketRegime.note"></span>
+                            </div>
+                        </template>
 
                         <div class="buy-recs-tabs-bar">
                             <div class="buy-recs-tablist" role="tablist" aria-label="Sell recommendation horizons">
@@ -871,6 +945,13 @@
                                                             <span class="buy-rec-change"
                                                                   :class="item.change_percent >= 0 ? 'positive' : 'negative'"
                                                                   x-text="formatChange(item.change_percent)"></span>
+                                                        </div>
+
+                                                        <div class="buy-rec-tags-row" x-show="item.sector || (item.risk_flags && item.risk_flags.length)">
+                                                            <span class="buy-rec-sector-tag" x-show="item.sector" x-text="item.sector"></span>
+                                                            <template x-for="rf in (item.risk_flags || []).slice(0, 2)" :key="rf.code">
+                                                                <span class="buy-rec-risk-tag" :class="'sev-' + (rf.severity || 'medium')" x-text="'⚠ ' + rf.label"></span>
+                                                            </template>
                                                         </div>
 
                                                         <p class="buy-rec-rationale" x-text="item.rationale"></p>

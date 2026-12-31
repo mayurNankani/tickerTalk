@@ -10,6 +10,7 @@ from .constants import (
     _NON_BREAKING_ABBREVS,
 )
 from .detail_tabs import FormattingDetailTabsMixin
+from .fundamental import FormattingFundamentalMixin
 from .market_pulse import FormattingMarketPulseMixin
 from .price_chart import FormattingChartMixin
 from .recommendations import FormattingRecommendationsMixin
@@ -21,6 +22,7 @@ __all__ = [
     "FormattingChartMixin",
     "FormattingComparisonMixin",
     "FormattingDetailTabsMixin",
+    "FormattingFundamentalMixin",
     "FormattingMarketPulseMixin",
     "FormattingRecommendationsMixin",
     "FormattingTechnicalMixin",

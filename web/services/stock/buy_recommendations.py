@@ -1,8 +1,8 @@
 """Home-page Multi-Horizon Buy Recommendations service, cache, and background worker.
 
-Evaluates a curated US large-cap universe concurrently using the same
-fundamental, daily technical, and news sentiment scoring pipeline as
-``StockAnalysisUseCase``, without LLM calls or auxiliary ownership/peer fetches.
+Evaluates a curated sector-balanced US large-cap universe concurrently using the
+exact same fundamental, daily technical (with sector ETFs & earnings dates), and
+news sentiment scoring pipeline as ``StockAnalysisUseCase``.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from application.use_cases.run_stock_analysis import (
     _compute_daily_price_delta,
     _extract_candles,
+    _extract_next_earnings_date,
 )
 from core.analysis.buy_recommendations import (
     DEFAULT_BUY_CANDIDATES,
@@ -24,18 +25,22 @@ from core.analysis.buy_recommendations import (
     BuyRecommendationCandidate,
     build_horizon_buy_recommendations,
     build_horizon_sell_recommendations,
+    build_horizon_watchlist_recommendations,
 )
 from core.analysis.technical import (
+    SECTOR_ETF_MAP,
     analyze_technical,
     reconcile_candles_with_live_price,
+    resolve_sector_etf,
     to_legacy_technical_dict,
 )
+from core.analysis.technical.regime import classify_market_regime
 from services.formatting.constants import RULES_DISCLAIMER
 from utils.cache import TTLCache
 
 DEFAULT_CACHE_TTL_SECONDS = 900  # 15 minutes
 MANUAL_REFRESH_COOLDOWN_SECONDS = 60
-MAX_EVAL_WORKERS = 6
+MAX_EVAL_WORKERS = 8
 
 buy_recommendations_cache = TTLCache(default_ttl=DEFAULT_CACHE_TTL_SECONDS)
 
@@ -62,6 +67,9 @@ def _empty_payload(status: str, *, stale: bool = False) -> Dict[str, Any]:
         "counts": {h: 0 for h in HORIZON_ORDER},
         "sell_horizons": {h: [] for h in HORIZON_ORDER},
         "sell_counts": {h: 0 for h in HORIZON_ORDER},
+        "watchlist_horizons": {h: [] for h in HORIZON_ORDER},
+        "watchlist_counts": {h: 0 for h in HORIZON_ORDER},
+        "market_regime": None,
         "universe_size": len(DEFAULT_BUY_CANDIDATES),
         "evaluated_count": 0,
         "timestamp": _utc_iso_now(),
@@ -82,11 +90,64 @@ def _fetch_benchmark_candles_safe(repository: Any, symbol: str) -> List[Any]:
     return []
 
 
+def _prefetch_sector_etf_candles(repository: Any) -> Dict[str, List[Any]]:
+    """Fetch all unique sector ETFs once per refresh cycle in parallel."""
+    unique_etfs = sorted(set(SECTOR_ETF_MAP.values()))
+    etf_map: Dict[str, List[Any]] = {}
+    with ThreadPoolExecutor(max_workers=min(6, len(unique_etfs) or 1)) as pool:
+        future_map = {
+            pool.submit(_fetch_benchmark_candles_safe, repository, etf): etf
+            for etf in unique_etfs
+        }
+        for fut in as_completed(future_map):
+            etf = future_map[fut]
+            try:
+                candles = fut.result()
+                if candles:
+                    etf_map[etf] = candles
+            except Exception:
+                continue
+    return etf_map
+
+
+def _build_market_regime_payload(
+    spy_candles: List[Any],
+    vix_candles: List[Any],
+) -> Optional[Dict[str, Any]]:
+    """Build a compact market regime banner payload from SPY and ^VIX candles."""
+    regime, vix_level, spy_above_sma200, spy_sma50_slope = classify_market_regime(
+        spy_candles or None,
+        vix_candles or None,
+    )
+    if regime == "unknown":
+        return None
+
+    labels = {
+        "risk_on": "Risk-On",
+        "cautious": "Cautious",
+        "risk_off": "Risk-Off",
+    }
+    notes = {
+        "risk_on": "Constructive broad trend with contained volatility",
+        "cautious": "Mixed market breadth or elevated volatility — be selective on 1W entries",
+        "risk_off": "Defensive market regime — exercise extra caution on short-term longs",
+    }
+    return {
+        "regime": regime,
+        "label": labels.get(regime, regime.title()),
+        "vix_level": vix_level,
+        "spy_above_sma200": spy_above_sma200,
+        "spy_sma50_slope_pct": spy_sma50_slope,
+        "note": notes.get(regime, ""),
+    }
+
+
 def _evaluate_candidate(
     symbol: str,
     repository: Any,
     spy_candles: List[Any],
     vix_candles: List[Any],
+    sector_etf_candles: Dict[str, List[Any]],
     sentiment_enabled: bool,
 ) -> Optional[BuyRecommendationCandidate]:
     """Evaluate a single symbol into a BuyRecommendationCandidate."""
@@ -109,7 +170,7 @@ def _evaluate_candidate(
     except Exception:
         pass
 
-    # 2. Fundamental analysis
+    # 2. Fundamental analysis (5-pillar engine)
     fundamental_data: Dict[str, Any] = {}
     fundamental_rec: Dict[str, Any] = {"score": 50.0, "has_data": False, "summary": ""}
     sector: Optional[str] = None
@@ -124,7 +185,7 @@ def _evaluate_candidate(
             if isinstance(raw_sector, str) and raw_sector.strip():
                 sector = raw_sector.strip()
             if company_name == symbol:
-                for name_key in ("longName", "shortName", "company_name", "name"):
+                for name_key in ("long_name", "short_name", "longName", "shortName", "company_name", "name"):
                     val = fundamental_data.get(name_key)
                     if isinstance(val, str) and val.strip():
                         company_name = val.strip()
@@ -132,9 +193,18 @@ def _evaluate_candidate(
     except Exception:
         pass
 
-    # 3. Daily candles + pure technical engine
+    # 3. Earnings date (for 1:1 parity with StockAnalysisUseCase earnings_soon dampening & guardrail)
+    next_earnings_date: Optional[str] = None
+    if hasattr(repository, "get_earnings"):
+        try:
+            next_earnings_date = _extract_next_earnings_date(repository.get_earnings(symbol))
+        except Exception:
+            next_earnings_date = None
+
+    # 4. Daily candles + pure technical engine (with sector ETF + earnings date)
     candles: List[Any] = []
     technical_rec: Dict[str, Any] = {"score": 50.0, "has_data": False, "summary": ""}
+    tech_risk_flags: List[Dict[str, str]] = []
     try:
         if hasattr(repository, "get_daily_candles"):
             candles = _extract_candles(repository.get_daily_candles(symbol, period="2y"))
@@ -145,14 +215,28 @@ def _evaluate_candidate(
 
         if len(candles) >= 50:
             reconciled_candles = reconcile_candles_with_live_price(candles, quote_price)
+            sector_etf = resolve_sector_etf(sector)
+            sec_candles = sector_etf_candles.get(sector_etf) if sector_etf else None
             tech_report = analyze_technical(
                 reconciled_candles,
                 symbol=symbol,
                 spy_candles=spy_candles or None,
+                sector_candles=sec_candles or None,
                 vix_candles=vix_candles or None,
                 sector=sector,
+                sector_etf=sector_etf,
+                next_earnings_date=next_earnings_date,
             )
             technical_rec = to_legacy_technical_dict(tech_report)
+            for rf in tech_report.regime.risk_flags:
+                tech_risk_flags.append(
+                    {
+                        "code": rf.code,
+                        "severity": rf.severity,
+                        "label": rf.label,
+                        "detail": rf.detail,
+                    }
+                )
     except Exception:
         pass
 
@@ -169,7 +253,7 @@ def _evaluate_candidate(
     daily_delta = _compute_daily_price_delta(quote_price, candles)
     change_percent = daily_delta.get("change_pct", 0.0)
 
-    # 4. News sentiment (skipped fast when unavailable)
+    # 5. News sentiment (skipped fast when unavailable)
     sentiment_rec: Dict[str, Any] = {"score": 50.0, "has_data": False, "summary": ""}
     if sentiment_enabled:
         try:
@@ -187,6 +271,30 @@ def _evaluate_candidate(
         if isinstance(technical_rec.get("horizon_summaries"), dict)
         else {}
     )
+    horizon_fund_scores = (
+        fundamental_rec.get("horizon_scores")
+        if isinstance(fundamental_rec.get("horizon_scores"), dict)
+        else {}
+    )
+    horizon_fund_summaries = (
+        fundamental_rec.get("horizon_summaries")
+        if isinstance(fundamental_rec.get("horizon_summaries"), dict)
+        else {}
+    )
+
+    combined_risk_flags: List[Dict[str, str]] = list(tech_risk_flags)
+    seen_codes = {rf.get("code") for rf in combined_risk_flags}
+    for rf in fundamental_rec.get("risk_flags") or []:
+        if isinstance(rf, dict) and rf.get("code") not in seen_codes:
+            combined_risk_flags.append(
+                {
+                    "code": str(rf.get("code", "")),
+                    "severity": str(rf.get("severity", "medium")),
+                    "label": str(rf.get("label", "")),
+                    "detail": str(rf.get("detail", "")),
+                }
+            )
+            seen_codes.add(rf.get("code"))
 
     return BuyRecommendationCandidate(
         symbol=symbol,
@@ -196,9 +304,25 @@ def _evaluate_candidate(
         fundamental_score=float(fundamental_rec.get("score", 50.0)),
         fundamental_has_data=bool(fundamental_rec.get("has_data", False)),
         fundamental_summary=str(fundamental_rec.get("summary", "") or ""),
+        fundamental_confidence=(
+            float(fundamental_rec["confidence"])
+            if fundamental_rec.get("confidence") is not None
+            else None
+        ),
+        horizon_fund_scores={
+            k: float(v) for k, v in horizon_fund_scores.items() if v is not None
+        },
+        horizon_fund_summaries={
+            k: str(v) for k, v in horizon_fund_summaries.items() if v
+        },
         technical_score=float(technical_rec.get("score", 50.0)),
         technical_has_data=bool(technical_rec.get("has_data", False)),
         technical_summary=str(technical_rec.get("summary", "") or ""),
+        technical_confidence=(
+            float(technical_rec["confidence"])
+            if technical_rec.get("confidence") is not None
+            else None
+        ),
         horizon_tech_scores={
             k: float(v) for k, v in horizon_tech_scores.items() if v is not None
         },
@@ -208,7 +332,13 @@ def _evaluate_candidate(
         sentiment_score=float(sentiment_rec.get("score", 50.0)),
         sentiment_has_data=bool(sentiment_rec.get("has_data", False)),
         sentiment_summary=str(sentiment_rec.get("summary", "") or ""),
+        sentiment_confidence=(
+            float(sentiment_rec["confidence"])
+            if sentiment_rec.get("has_data") and sentiment_rec.get("confidence") is not None
+            else None
+        ),
         sector=sector,
+        risk_flags=combined_risk_flags,
     )
 
 
@@ -235,9 +365,11 @@ def compute_buy_recommendations(
     if not unique_symbols:
         return _empty_payload("ready")
 
-    # Fetch shared market benchmarks once for all candidates
+    # Fetch shared market benchmarks & all 11 sector ETFs once per refresh cycle
     spy_candles = _fetch_benchmark_candles_safe(repository, "SPY")
     vix_candles = _fetch_benchmark_candles_safe(repository, "^VIX")
+    sector_etf_candles = _prefetch_sector_etf_candles(repository)
+    market_regime = _build_market_regime_payload(spy_candles, vix_candles)
 
     agent = getattr(repository, "analysis_agent", None)
     sentiment_enabled = False
@@ -257,6 +389,7 @@ def compute_buy_recommendations(
                 repository,
                 spy_candles,
                 vix_candles,
+                sector_etf_candles,
                 sentiment_enabled,
             ): sym
             for sym in unique_symbols
@@ -280,12 +413,16 @@ def compute_buy_recommendations(
         candidates,
         max_per_horizon=max_per_horizon,
     )
+    watchlist_horizons = build_horizon_watchlist_recommendations(candidates)
     return {
         "status": "ready",
         "horizons": horizons,
         "counts": {h: len(horizons[h]) for h in HORIZON_ORDER},
         "sell_horizons": sell_horizons,
         "sell_counts": {h: len(sell_horizons[h]) for h in HORIZON_ORDER},
+        "watchlist_horizons": watchlist_horizons,
+        "watchlist_counts": {h: len(watchlist_horizons[h]) for h in HORIZON_ORDER},
+        "market_regime": market_regime,
         "universe_size": len(unique_symbols),
         "evaluated_count": len(candidates),
         "timestamp": _utc_iso_now(),
@@ -386,7 +523,6 @@ def get_buy_recommendations_payload(
     if failed_recently and not force_refresh and not warming:
         return _empty_payload("unavailable")
 
-    # Cache cold or explicit retry: kick off non-blocking refresh
     trigger_async_refresh(stock_service, cache_seconds=cache_seconds)
     return _empty_payload("warming")
 

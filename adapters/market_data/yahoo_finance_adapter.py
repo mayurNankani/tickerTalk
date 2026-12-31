@@ -47,7 +47,7 @@ class YahooFinanceAdapter(MarketDataAdapter):
                 interval_map = {
                     '1d': '5m',
                     '5d': '15m',
-                    '1mo': '1d',
+                    '1mo': '1h',
                     '3mo': '1d',
                     '6mo': '1d',
                     '1y': '1d',

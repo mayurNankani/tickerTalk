@@ -149,6 +149,7 @@ class StockAnalysis:
     peers: list = None
     company_description: str = ""
     technical_report: Optional[Dict[str, Any]] = None
+    fundamental_report: Optional[Dict[str, Any]] = None
     
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary"""
@@ -165,4 +166,5 @@ class StockAnalysis:
             'peers': self.peers,
             'company_description': self.company_description,
             'technical_report': self.technical_report,
+            'fundamental_report': self.fundamental_report,
         }

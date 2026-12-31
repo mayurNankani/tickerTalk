@@ -1225,3 +1225,100 @@
     font-size: 0.72rem;
     color: var(--text-3);
 }
+
+/* === MARKET REGIME BANNER, RISK TAGS & WATCHLIST FALLBACK === */
+.buy-recs-regime-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem 0.7rem;
+    padding: 0.48rem 0.75rem;
+    margin: 0.55rem 0 0.75rem 0;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    font-size: 0.77rem;
+    color: var(--text-2);
+}
+
+.buy-recs-regime-banner.regime-risk_on {
+    border-color: rgba(16, 185, 129, 0.32);
+    background: rgba(16, 185, 129, 0.08);
+}
+
+.buy-recs-regime-banner.regime-cautious {
+    border-color: rgba(245, 158, 11, 0.32);
+    background: rgba(245, 158, 11, 0.08);
+}
+
+.buy-recs-regime-banner.regime-risk_off {
+    border-color: rgba(239, 68, 68, 0.34);
+    background: rgba(239, 68, 68, 0.1);
+}
+
+.buy-recs-regime-pill {
+    font-weight: 700;
+    font-size: 0.73rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.buy-recs-regime-banner.regime-risk_on .buy-recs-regime-pill { color: #10b981; }
+.buy-recs-regime-banner.regime-cautious .buy-recs-regime-pill { color: #f59e0b; }
+.buy-recs-regime-banner.regime-risk_off .buy-recs-regime-pill { color: #ef4444; }
+
+.buy-recs-regime-metrics {
+    font-weight: 600;
+    color: var(--text-1);
+    font-variant-numeric: tabular-nums;
+}
+
+.buy-recs-regime-note {
+    color: var(--text-3);
+}
+
+.buy-rec-tags-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    margin: 0.15rem 0 0.35rem 0;
+}
+
+.buy-rec-sector-tag {
+    font-size: 0.67rem;
+    font-weight: 600;
+    padding: 0.1rem 0.42rem;
+    border-radius: var(--radius-full);
+    background: var(--surface-3);
+    color: var(--text-3);
+    border: 1px solid var(--border);
+}
+
+.buy-rec-risk-tag {
+    font-size: 0.67rem;
+    font-weight: 600;
+    padding: 0.1rem 0.42rem;
+    border-radius: var(--radius-full);
+    background: rgba(245, 158, 11, 0.14);
+    color: #fbbf24;
+    border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.buy-rec-risk-tag.sev-high {
+    background: rgba(239, 68, 68, 0.14);
+    color: #f87171;
+    border-color: rgba(239, 68, 68, 0.32);
+}
+
+.buy-rec-badge.is-watchlist {
+    background: rgba(245, 158, 11, 0.14);
+    color: #fbbf24;
+    border-color: rgba(245, 158, 11, 0.32);
+}
+
+.buy-recs-watchlist-heading {
+    margin: 0.65rem 0 0.45rem 0;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-2);
+}

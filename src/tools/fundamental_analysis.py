@@ -82,7 +82,19 @@ class FundamentalAnalysis(AnalysisTool):
             "quick_ratio": info.get("quickRatio"),
             "total_cash": info.get("totalCash"),
             "total_debt": info.get("totalDebt"),
-            
+            "book_value": info.get("bookValue"),
+
+            # Cash Flow & Earnings Quality Metrics
+            "free_cash_flow": info.get("freeCashflow"),
+            "operating_cash_flow": info.get("operatingCashflow"),
+            "ebitda": info.get("ebitda"),
+            "total_revenue": info.get("totalRevenue"),
+            "net_income": info.get("netIncomeToCommon"),
+            "trailing_eps": info.get("trailingEps"),
+            "forward_eps": info.get("forwardEps"),
+            "beta": info.get("beta"),
+            "shares_outstanding": info.get("sharesOutstanding"),
+
             # Profitability Metrics
             "profit_margins": info.get("profitMargins"),
             "operating_margins": info.get("operatingMargins"),
@@ -103,6 +115,8 @@ class FundamentalAnalysis(AnalysisTool):
             "business_summary": info.get("longBusinessSummary") or info.get("description"),
             "sector": info.get("sector"),
             "industry": info.get("industry"),
+            "short_name": info.get("shortName"),
+            "long_name": info.get("longName"),
         }
     
     @staticmethod

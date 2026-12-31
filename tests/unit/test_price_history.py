@@ -276,3 +276,42 @@ def test_html_pages_set_no_cache_headers():
         assert resp.status_code == 200
         assert resp.headers.get("Cache-Control") == "no-cache, no-store, must-revalidate"
         assert resp.headers.get("Pragma") == "no-cache"
+
+
+def test_hourly_1mo_formats_timestamps_and_aligns_daily_smas(monkeypatch):
+    all_daily = _make_daily_candles(220)
+    last_day = all_daily[-1].timestamp.replace(hour=9, minute=30)
+    hourly_candles = [
+        Candle(
+            timestamp=last_day + timedelta(hours=h),
+            open=200.0 + h,
+            high=201.0 + h,
+            low=199.0 + h,
+            close=200.0 + h,
+            volume=500_000 + h * 10_000,
+        )
+        for h in range(7)
+    ]
+
+    repository = stock_repository.StockRepository.__new__(stock_repository.StockRepository)
+    repository.market_data = MagicMock()
+
+    def _fake_history(ticker, period="1d"):
+        if period == "1mo":
+            return PriceHistory(symbol=ticker, candles=hourly_candles)
+        if period == "2y":
+            return PriceHistory(symbol=ticker, candles=all_daily)
+        raise AssertionError(f"Unexpected period: {period}")
+
+    repository.market_data.get_price_history.side_effect = _fake_history
+    monkeypatch.setattr(stock_repository, "history_cache", MagicMock(get=MagicMock(return_value=None)))
+    monkeypatch.setattr(stock_repository, "ohlcv_cache", MagicMock(get=MagicMock(return_value=None)))
+
+    result = repository.get_price_history("META", "1mo")
+
+    assert len(result["dates"]) == 7
+    assert all(" " in d for d in result["dates"])  # YYYY-MM-DD HH:MM
+    assert len(result["sma20"]) == 7
+    assert len(result["sma50"]) == 7
+    assert all(v is not None for v in result["sma20"])
+    assert all(v is not None for v in result["sma50"])

@@ -124,36 +124,80 @@ class AnalysisHydratorMixin:
                     and isinstance(technical.get("horizon_summaries"), dict)
                     else {}
                 )
+                horizon_fund_summaries = (
+                    fundamental.get("horizon_summaries")
+                    if isinstance(fundamental, dict)
+                    and isinstance(fundamental.get("horizon_summaries"), dict)
+                    else {}
+                )
+                horizon_tech_scores = (
+                    technical.get("horizon_scores")
+                    if isinstance(technical, dict)
+                    and isinstance(technical.get("horizon_scores"), dict)
+                    else {}
+                )
+                horizon_fund_scores = (
+                    fundamental.get("horizon_scores")
+                    if isinstance(fundamental, dict)
+                    and isinstance(fundamental.get("horizon_scores"), dict)
+                    else {}
+                )
 
-                def _apply_horizon_tech(summary_text: str, key: str, label: str) -> str:
+                def _apply_horizon_overrides(summary_text: str, key: str, label: str) -> str:
                     if label == "N/A":
                         return summary_text
                     h_tech = horizon_tech_summaries.get(key)
-                    if not h_tech:
-                        return summary_text
+                    h_fund = horizon_fund_summaries.get(key)
                     segments = [
                         seg.strip() for seg in (summary_text or "").split("|") if seg.strip()
                     ]
-                    replaced = False
+                    replaced_tech = False
+                    replaced_fund = False
                     out_segments: List[str] = []
                     for seg in segments:
-                        if re.match(r"^technical\s*:", seg, flags=re.IGNORECASE):
+                        if h_tech and re.match(r"^technical\s*:", seg, flags=re.IGNORECASE):
                             out_segments.append(f"Technical: {h_tech}")
-                            replaced = True
+                            replaced_tech = True
+                        elif h_fund and re.match(r"^fundamental(?:s)?\s*:", seg, flags=re.IGNORECASE):
+                            out_segments.append(f"Fundamentals: {h_fund}")
+                            replaced_fund = True
                         else:
                             out_segments.append(seg)
-                    if not replaced:
+                    if h_tech and not replaced_tech:
                         out_segments.append(f"Technical: {h_tech}")
+                    if h_fund and key in ("medium", "long") and not replaced_fund:
+                        out_segments.insert(0, f"Fundamentals: {h_fund}")
                     return " | ".join(out_segments)
 
-                def _term(key: str, confidence: float) -> Dict[str, Any]:
+                def _term(key: str, fallback_confidence: float) -> Dict[str, Any]:
                     h = horizons[key]
                     label = _HORIZON_LABELS.get((h.get("rating") or "").lower(), "N/A")
+                    h_conf = h.get("confidence")
+                    conf_val = 0 if label == "N/A" else round(
+                        float(h_conf) if h_conf is not None else fallback_confidence, 1
+                    )
+                    h_tech_score = horizon_tech_scores.get(key, technical.get("score"))
+                    h_fund_score = horizon_fund_scores.get(key, fundamental.get("score"))
+                    sub_scores: Dict[str, Optional[float]] = {}
+                    if key in ("medium", "long") and h_fund_score is not None:
+                        sub_scores["fundamental"] = round(float(h_fund_score), 1)
+                    if h_tech_score is not None:
+                        sub_scores["technical"] = round(float(h_tech_score), 1)
+                    if key in ("short", "medium"):
+                        sub_scores["sentiment"] = (
+                            round(float(sentiment.get("score", 50.0)), 1)
+                            if sentiment.get("has_data")
+                            else None
+                        )
                     return {
                         "label": label,
-                        "summary": _apply_horizon_tech(summaries[key], key, label),
+                        "summary": _apply_horizon_overrides(summaries[key], key, label),
                         "score": h.get("score"),
-                        "confidence": 0 if label == "N/A" else round(confidence, 1),
+                        "confidence": conf_val,
+                        "effective_weights": h.get("effective_weights"),
+                        "sub_scores": sub_scores,
+                        "risk_flags": h.get("risk_flags") or [],
+                        "guardrail": h.get("guardrail"),
                     }
 
                 if horizons.get("short"):
@@ -178,11 +222,17 @@ class AnalysisHydratorMixin:
             if technical_brief is not None and "technical_brief" not in technical_comp:
                 technical_comp["technical_brief"] = technical_brief
 
+        fundamental_comp = legacy.get("fundamental")
+        fundamental_report = unified.get("fundamental_report")
+        if isinstance(fundamental_comp, dict) and fundamental_report is None:
+            fundamental_report = fundamental_comp.get("fundamental_report")
+
         recommendations = {
-            "fundamental": legacy.get("fundamental"),
+            "fundamental": fundamental_comp,
             "technical": technical_comp,
             "sentiment": legacy.get("sentiment"),
             "unified_report": rec_report,
+            "fundamental_report": fundamental_report,
             "technical_report": technical_report,
             "technical_brief": technical_brief,
             "short_term": short_term,
@@ -215,6 +265,7 @@ class AnalysisHydratorMixin:
             peers=peers,
             company_description=company_description,
             technical_report=technical_report,
+            fundamental_report=fundamental_report,
         )
 
     def _get_default_chart_price_history(self, ticker: str) -> Dict[str, Any]:

@@ -210,11 +210,17 @@ class FormattingDetailTabsMixin:
         peers: Any = None,
         news_result: Any = None,
         technical_report: Any = None,
+        fundamental_report: Any = None,
         card_uid: Optional[str] = None,
     ) -> str:
         """Build a single horizontal detail tab bar with hidden tab panels."""
         uid = card_uid or uuid.uuid4().hex[:8]
         tabs: List[Tuple[str, str, str]] = []
+
+        if isinstance(fundamental_report, dict) and fundamental_report.get("has_data"):
+            fund_panel = self._format_fundamental_detail_panel(fundamental_report)
+            if fund_panel:
+                tabs.append(("fundamentals", "Fundamentals", fund_panel))
 
         if isinstance(technical_report, dict) and technical_report.get("has_data"):
             tech_panel = self._format_technical_detail_panel(technical_report)

@@ -259,7 +259,8 @@ class StockRepository(IStockRepository):
             daily_closes[ts.strftime("%Y-%m-%d")] = close
 
         for d, close in zip(dates, raw_closes):
-            daily_closes[d] = close
+            day_key = d.split(" ")[0]
+            daily_closes[day_key] = close
 
         sorted_dates = sorted(daily_closes.keys())
         closes = [daily_closes[d] for d in sorted_dates]
@@ -277,7 +278,7 @@ class StockRepository(IStockRepository):
                     sma_by_date[key][d] = None
 
         return {
-            key: [sma_by_date[key].get(d) for d in dates]
+            key: [sma_by_date[key].get(d.split(" ")[0]) for d in dates]
             for _, key in cls._SMA_WINDOWS
         }
 
@@ -289,6 +290,16 @@ class StockRepository(IStockRepository):
             return cached
         history = self.market_data.get_price_history(ticker, period)
         is_intraday = period in self._INTRADAY_PERIODS
+        # 1mo uses hourly bars (multiple candles per calendar day); include HH:MM when sub-daily
+        has_subdaily_bars = is_intraday
+        if not has_subdaily_bars and period == "1mo" and len(history.candles) >= 2:
+            seen_days = set()
+            for candle in history.candles:
+                day_str = candle.timestamp.strftime("%Y-%m-%d")
+                if day_str in seen_days:
+                    has_subdaily_bars = True
+                    break
+                seen_days.add(day_str)
         dates = []
         prices = []
         raw_closes = []
@@ -301,8 +312,8 @@ class StockRepository(IStockRepository):
             if not math.isfinite(close):
                 continue
 
-            # Include time component for intraday periods.
-            if is_intraday:
+            # Include time component for intraday or hourly-1mo periods.
+            if has_subdaily_bars:
                 dates.append(candle.timestamp.strftime('%Y-%m-%d %H:%M'))
             else:
                 dates.append(candle.timestamp.strftime('%Y-%m-%d'))
