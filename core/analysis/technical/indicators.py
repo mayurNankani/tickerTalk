@@ -16,6 +16,7 @@ from core.analysis.technical._candles import (
     _ensure_clean_bars,
     _SECTOR_ALIASES,
     clean_candles,
+    reconcile_candles_with_live_price,
     resolve_sector_etf,
 )
 from core.analysis.technical._oscillators import (

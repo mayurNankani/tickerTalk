@@ -35,11 +35,31 @@ def _utc_ms(year: int, month: int, day: int, hour: int, minute: int, second: int
 
 def test_profile_definitions_and_db_paths(tmp_path):
     base = str(tmp_path / "paper_trading_v3.sqlite3")
-    assert [p.profile_id for p in PROFILES] == ["025", "050", "075"]
+    assert [p.profile_id for p in PROFILES] == [
+        "025",
+        "050",
+        "075",
+        "vwap_pullback",
+        "orb_rvol",
+        "vwap_reversion",
+        "defensive_rs",
+    ]
     assert get_profile().profile_id == DEFAULT_PROFILE_ID
     assert resolve_profile_db_path("075", base) == base
     assert resolve_profile_db_path("050", base) == str(tmp_path / "paper_trading_v3_050.sqlite3")
     assert resolve_profile_db_path("025", base) == str(tmp_path / "paper_trading_v3_025.sqlite3")
+    assert resolve_profile_db_path("vwap_pullback", base) == str(
+        tmp_path / "paper_trading_v3_vwap_pullback.sqlite3"
+    )
+    assert resolve_profile_db_path("orb_rvol", base) == str(
+        tmp_path / "paper_trading_v3_orb_rvol.sqlite3"
+    )
+    assert resolve_profile_db_path("vwap_reversion", base) == str(
+        tmp_path / "paper_trading_v3_vwap_reversion.sqlite3"
+    )
+    assert resolve_profile_db_path("defensive_rs", base) == str(
+        tmp_path / "paper_trading_v3_defensive_rs.sqlite3"
+    )
     with pytest.raises(ValueError, match="Unknown paper-trading profile"):
         get_profile("999")
 
@@ -59,9 +79,7 @@ def test_worker_fans_out_ticks_and_applies_distinct_thresholds(tmp_path):
         PaperTradingEngine(
             repos[p.profile_id],
             shadow_rankers=(),
-            min_return_30m=p.min_return_30m,
-            strategy_version=p.strategy_version,
-            momentum_only_version=p.momentum_only_version,
+            profile=p,
         )
         for p in PROFILES
         if p.profile_id != DEFAULT_PROFILE_ID
@@ -126,10 +144,18 @@ def test_api_routes_isolate_profiles_via_query_param(tmp_path, monkeypatch):
     app.register_blueprint(init_paper_trading_routes())
     client = app.test_client()
 
-    # Default returns 075 profile metadata and all 3 profiles
+    # Default returns 075 profile metadata and all 7 profiles
     res_default = client.get("/api/paper-trading").get_json()
     assert res_default["profile"]["id"] == "075"
-    assert [p["id"] for p in res_default["profiles"]] == ["025", "050", "075"]
+    assert [p["id"] for p in res_default["profiles"]] == [
+        "025",
+        "050",
+        "075",
+        "vwap_pullback",
+        "orb_rvol",
+        "vwap_reversion",
+        "defensive_rs",
+    ]
     assert res_default["account"]["automation_enabled"] is True
 
     # Pause automation ONLY on the 025 profile

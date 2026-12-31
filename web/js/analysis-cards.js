@@ -57,6 +57,9 @@ window.initAnalysisCards = function(rootEl = document) {
                         || (targetId ? document.getElementById(targetId) : null);
                     if (targetPanel) {
                         targetPanel.hidden = false;
+                        if (typeof window.scrollRevealIntoView === 'function') {
+                            window.scrollRevealIntoView(targetPanel, { delayMs: 40 });
+                        }
                     }
                 }
                 return;
@@ -106,6 +109,9 @@ window.initAnalysisCards = function(rootEl = document) {
                     if (fullEl) fullEl.hidden = !willExpand;
                     descBtn.setAttribute('aria-expanded', willExpand ? 'true' : 'false');
                     descBtn.textContent = willExpand ? 'Less' : 'More';
+                    if (willExpand && typeof window.scrollRevealIntoView === 'function') {
+                        window.scrollRevealIntoView(fullEl || wrap, { delayMs: 40 });
+                    }
                 }
                 return;
             }

@@ -206,6 +206,19 @@ class HorizonTechnical:
 
 
 @dataclass(frozen=True, slots=True)
+class DetectedPattern:
+    """Observational chart or price-action pattern detected from daily OHLCV bars."""
+
+    code: str
+    name: str
+    bias: str  # "bullish" | "bearish" | "neutral"
+    category: str  # "continuation" | "breakout" | "reversal" | "volatility" | "risk"
+    strength: str  # "emerging" | "confirmed"
+    detail: str
+    reference_level: Optional[float] = None
+
+
+@dataclass(frozen=True, slots=True)
 class TechnicalReport:
     """Complete deterministic daily technical analysis report."""
 
@@ -225,6 +238,7 @@ class TechnicalReport:
     levels: LevelStructure
     regime: RegimeAssessment
     data_notes: List[str] = field(default_factory=list)
+    patterns: List[DetectedPattern] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
         """Return a JSON-serializable plain dictionary representation."""

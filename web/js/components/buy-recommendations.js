@@ -4,7 +4,7 @@
  */
 window.registerBuyRecommendationsComponent = function registerBuyRecommendationsComponent() {
 
-const BUY_RECS_CACHE_KEY = 'tickertalk_buy_recs_v2';
+const BUY_RECS_CACHE_KEY = 'tickertalk_buy_recs_v3';
 const BUY_RECS_CACHE_MAX_AGE_MS = 30 * 60 * 1000;
 const BUY_RECS_STALE_REFRESH_MS = 15 * 60 * 1000;
 const WARMING_POLL_DELAY_MS = 3000;
@@ -15,6 +15,24 @@ const HORIZON_TABS = [
     { key: 'medium', label: 'Medium-Term', timeframe: '3M', weights: '55% Fund · 35% Tech · 10% Sent' },
     { key: 'long', label: 'Long-Term', timeframe: '6–12M', weights: '80% Fund · 20% Tech' },
 ];
+
+const HORIZON_WEIGHT_CONFIG = {
+    short: [
+        { key: 'technical', label: 'Technical', weight: 0.80, detailKey: 'technical_summary' },
+        { key: 'sentiment', label: 'Sentiment', weight: 0.20, detailKey: 'sentiment_summary' },
+    ],
+    medium: [
+        { key: 'fundamental', label: 'Fundamental', weight: 0.55, detailKey: 'fundamental_summary' },
+        { key: 'technical', label: 'Technical', weight: 0.35, detailKey: 'technical_summary' },
+        { key: 'sentiment', label: 'Sentiment', weight: 0.10, detailKey: 'sentiment_summary' },
+    ],
+    long: [
+        { key: 'fundamental', label: 'Fundamental', weight: 0.80, detailKey: 'fundamental_summary' },
+        { key: 'technical', label: 'Technical', weight: 0.20, detailKey: 'technical_summary' },
+    ],
+};
+
+const RATING_THRESHOLD_TEXT = 'BUY ≥ 70 · HOLD 40–69 · SELL < 40';
 
 function readCachedBuyRecs() {
     try {
@@ -47,14 +65,24 @@ Alpine.data('buyRecommendations', () => ({
     activePanel: null, // null | 'buy' | 'sell'
     activeHorizon: 'short',
     activeSellHorizon: 'short',
+    selectedPick: null,
     data: null,
     status: 'loading', // 'loading' | 'warming' | 'ready' | 'unavailable'
     refreshing: false,
     pollTimer: null,
     pollCount: 0,
     refreshInterval: null,
+    _onHomeDrawerOpen: null,
 
     async init() {
+        this._onHomeDrawerOpen = (e) => {
+            if (e && e.detail && e.detail.source !== 'recs') {
+                this.activePanel = null;
+                this.selectedPick = null;
+            }
+        };
+        window.addEventListener('home-drawer-open', this._onHomeDrawerOpen);
+
         const cached = readCachedBuyRecs();
         if (cached && cached.data && cached.data.status === 'ready') {
             this.data = cached.data;
@@ -86,6 +114,10 @@ Alpine.data('buyRecommendations', () => ({
             clearInterval(this.refreshInterval);
             this.refreshInterval = null;
         }
+        if (this._onHomeDrawerOpen) {
+            window.removeEventListener('home-drawer-open', this._onHomeDrawerOpen);
+            this._onHomeDrawerOpen = null;
+        }
     },
 
     async loadRecommendations(forceRefresh = false) {
@@ -113,6 +145,7 @@ Alpine.data('buyRecommendations', () => ({
                 this.data = payload;
                 this.status = 'ready';
                 this.pollCount = 0;
+                this.syncSelectedPick();
                 writeCachedBuyRecs(payload);
             } else if (payload.status === 'warming') {
                 if (!this.data) {
@@ -141,8 +174,32 @@ Alpine.data('buyRecommendations', () => ({
         }
     },
 
+    syncSelectedPick() {
+        if (!this.selectedPick) return;
+        const pool = this.selectedPick.rating === 'sell' ? this.activeSellItems : this.activeItems;
+        const match = pool.find(
+            (item) => item && item.symbol === this.selectedPick.symbol
+        );
+        this.selectedPick = match || null;
+    },
+
+    scrollDrawerIntoView(target, delayMs = 280) {
+        this.$nextTick(() => {
+            if (typeof window.scrollRevealIntoView === 'function') {
+                window.scrollRevealIntoView(target, { delayMs });
+            }
+        });
+    },
+
     togglePanel(panel) {
-        this.activePanel = this.activePanel === panel ? null : panel;
+        const nextPanel = this.activePanel === panel ? null : panel;
+        this.activePanel = nextPanel;
+        this.selectedPick = null;
+        if (nextPanel) {
+            window.dispatchEvent(new CustomEvent('home-drawer-open', { detail: { source: 'recs' } }));
+            const drawerSelector = nextPanel === 'buy' ? '#buyRecsCollapsible' : '#sellRecsCollapsible';
+            this.scrollDrawerIntoView(drawerSelector, 280);
+        }
     },
 
     isPanelActive(panel) {
@@ -152,11 +209,19 @@ Alpine.data('buyRecommendations', () => ({
     selectHorizon(horizonKey) {
         if (this.activeHorizon === horizonKey) return;
         this.activeHorizon = horizonKey;
+        this.selectedPick = null;
+        if (this.activeItems.length > 0) {
+            this.scrollDrawerIntoView('#buyRecsCollapsible .buy-recs-grid', 60);
+        }
     },
 
     selectSellHorizon(horizonKey) {
         if (this.activeSellHorizon === horizonKey) return;
         this.activeSellHorizon = horizonKey;
+        this.selectedPick = null;
+        if (this.activeSellItems.length > 0) {
+            this.scrollDrawerIntoView('#sellRecsCollapsible .buy-recs-grid', 60);
+        }
     },
 
     handleTabKeydown(event, index) {
@@ -164,18 +229,26 @@ Alpine.data('buyRecommendations', () => ({
             event.preventDefault();
             const next = (index + 1) % this.tabs.length;
             this.activeHorizon = this.tabs[next].key;
+            this.selectedPick = null;
             this.$nextTick(() => {
                 const el = document.getElementById(`buyRecTab-${this.activeHorizon}`);
                 if (el) el.focus();
             });
+            if (this.activeItems.length > 0) {
+                this.scrollDrawerIntoView('#buyRecsCollapsible .buy-recs-grid', 60);
+            }
         } else if (event.key === 'ArrowLeft') {
             event.preventDefault();
             const prev = (index - 1 + this.tabs.length) % this.tabs.length;
             this.activeHorizon = this.tabs[prev].key;
+            this.selectedPick = null;
             this.$nextTick(() => {
                 const el = document.getElementById(`buyRecTab-${this.activeHorizon}`);
                 if (el) el.focus();
             });
+            if (this.activeItems.length > 0) {
+                this.scrollDrawerIntoView('#buyRecsCollapsible .buy-recs-grid', 60);
+            }
         }
     },
 
@@ -184,19 +257,105 @@ Alpine.data('buyRecommendations', () => ({
             event.preventDefault();
             const next = (index + 1) % this.tabs.length;
             this.activeSellHorizon = this.tabs[next].key;
+            this.selectedPick = null;
             this.$nextTick(() => {
                 const el = document.getElementById(`sellRecTab-${this.activeSellHorizon}`);
                 if (el) el.focus();
             });
+            if (this.activeSellItems.length > 0) {
+                this.scrollDrawerIntoView('#sellRecsCollapsible .buy-recs-grid', 60);
+            }
         } else if (event.key === 'ArrowLeft') {
             event.preventDefault();
             const prev = (index - 1 + this.tabs.length) % this.tabs.length;
             this.activeSellHorizon = this.tabs[prev].key;
+            this.selectedPick = null;
             this.$nextTick(() => {
                 const el = document.getElementById(`sellRecTab-${this.activeSellHorizon}`);
                 if (el) el.focus();
             });
+            if (this.activeSellItems.length > 0) {
+                this.scrollDrawerIntoView('#sellRecsCollapsible .buy-recs-grid', 60);
+            }
         }
+    },
+
+    isPickSelected(item) {
+        if (!this.selectedPick || !item) return false;
+        return (
+            this.selectedPick.symbol === item.symbol &&
+            this.selectedPick.rating === item.rating &&
+            (this.selectedPick.horizon || '') === (item.horizon || '')
+        );
+    },
+
+    inspectPick(item) {
+        if (!item || !item.symbol) return;
+        if (this.isPickSelected(item)) {
+            this.selectedPick = null;
+        } else {
+            this.selectedPick = item;
+            const breakdownSelector = item.rating === 'sell' ? '#sellRecBreakdown' : '#buyRecBreakdown';
+            this.scrollDrawerIntoView(breakdownSelector, 280);
+        }
+    },
+
+    buildScoreBreakdown(item) {
+        if (!item) return null;
+        const horizon = item.horizon
+            || (item.rating === 'sell' ? this.activeSellHorizon : this.activeHorizon)
+            || 'short';
+        const config = HORIZON_WEIGHT_CONFIG[horizon] || HORIZON_WEIGHT_CONFIG.short;
+        const sub = (item && item.sub_scores) || {};
+        const details = (item && item.score_details) || {};
+
+        const components = config.map((cfg) => {
+            const rawScore = sub[cfg.key];
+            const hasScore = typeof rawScore === 'number' && !Number.isNaN(rawScore);
+            const isNeutralFallback = !hasScore;
+            const score = hasScore ? Math.max(0, Math.min(100, rawScore)) : 50;
+            const weightPct = Math.round(cfg.weight * 100);
+            const contribution = +(score * cfg.weight).toFixed(1);
+            const rawSummary = typeof details[cfg.detailKey] === 'string'
+                ? details[cfg.detailKey].trim()
+                : '';
+            const summary = rawSummary || (
+                isNeutralFallback && cfg.key === 'sentiment'
+                    ? 'Neutral default (50) — no recent news sentiment'
+                    : ''
+            );
+
+            return {
+                key: cfg.key,
+                label: cfg.label,
+                score,
+                weightPct,
+                contribution,
+                summary,
+                isNeutralFallback,
+            };
+        });
+
+        const totalContribution = components.reduce((acc, comp) => acc + comp.contribution, 0);
+        const compositeScore = typeof item.score === 'number' && !Number.isNaN(item.score)
+            ? item.score
+            : totalContribution;
+        const formulaParts = components.map(
+            (comp) => `${comp.score} × ${comp.weightPct}% (${comp.contribution.toFixed(1)})`
+        );
+        const formulaText = `${formulaParts.join(' + ')} = ${compositeScore.toFixed(1)}`;
+        const hasAnySummary = components.some((comp) => Boolean(comp.summary));
+
+        return {
+            components,
+            formulaText,
+            thresholdText: RATING_THRESHOLD_TEXT,
+            hasAnySummary,
+        };
+    },
+
+    get selectedBreakdown() {
+        return this.selectedPick ? this.buildScoreBreakdown(this.selectedPick) : null;
     },
 
     analyzePick(item) {

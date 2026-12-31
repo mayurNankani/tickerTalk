@@ -2,91 +2,255 @@
                     margin-bottom: 1.5rem;
                 }
 
-        /* === MARKET OVERVIEW === */
-        .market-overview {
+        /* === HOME BENTO GRID & MARKET OVERVIEW === */
+        .home-bento-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            gap: 0.75rem;
             width: 100%;
-            max-width: none;
-            margin: 0;
-            padding: 0;
+            align-items: stretch;
+        }
+
+        .market-overview,
+        .market-overview-contents,
+        .recs-section-host {
+            display: contents;
+        }
+
+        .home-bento-grid .market-summary,
+        .home-bento-grid .market-summary-skeleton,
+        .home-bento-grid .bento-explore,
+        .home-bento-grid .bento-ideas,
+        .home-bento-grid .bento-drawer {
+            grid-column: auto;
+            grid-row: auto;
+        }
+
+        @media (min-width: 720px) {
+            .home-bento-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 0.85rem;
+            }
+
+            .home-bento-grid .market-summary,
+            .home-bento-grid .market-summary-skeleton {
+                grid-column: 1 / -1;
+                grid-row: 1;
+            }
+
+            .home-bento-grid .bento-explore {
+                grid-column: 1;
+                grid-row: 2;
+            }
+
+            .home-bento-grid .bento-ideas {
+                grid-column: 2;
+                grid-row: 2;
+            }
+
+            .home-bento-grid .bento-drawer {
+                grid-column: 1 / -1;
+                grid-row: 3;
+                margin-top: 0;
+            }
         }
 
         .market-summary {
             margin-bottom: 0;
-            padding: 1rem 1.1rem;
+            padding: 0.85rem 1.05rem;
             border: 1px solid var(--border);
             border-radius: var(--radius-lg);
             background: linear-gradient(135deg, rgba(20, 184, 166, 0.14), rgba(37, 40, 54, 0.92));
             box-shadow: var(--shadow-md);
         }
 
-        .market-summary-toggles {
-            margin-top: 0.95rem;
-            padding-top: 0.9rem;
-            border-top: 1px solid rgba(255, 255, 255, 0.08);
+        /* Shared Bento Card (Explore Market & AI Ideas twins) */
+        .bento-card {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            width: 100%;
+            margin: 0;
+            padding: 0.9rem 1rem;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            background: linear-gradient(135deg, rgba(20, 184, 166, 0.08), rgba(37, 40, 54, 0.92));
+            box-shadow: var(--shadow-md);
         }
 
-        .market-summary .market-section-toggle {
+        [data-theme="light"] .bento-card {
+            border-color: rgba(13, 148, 136, 0.18);
+            background: linear-gradient(135deg, rgba(20, 184, 166, 0.06), var(--surface));
+        }
+
+        .bento-card-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            min-height: 28px;
+        }
+
+        .bento-card-kicker {
+            margin: 0;
+            font-size: 0.75rem;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            text-transform: uppercase;
+            color: var(--text-3);
+            line-height: 1.2;
+        }
+
+        [data-theme="light"] .bento-card-kicker {
+            color: #64748b;
+        }
+
+        .bento-explore-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 0.5rem;
+            margin-top: 0.65rem;
+        }
+
+        .bento-explore-pill {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.45rem;
+            padding: 0.48rem 0.9rem;
+            border-radius: var(--radius-full);
+            border: 1px solid var(--border);
             background: rgba(255, 255, 255, 0.04);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            color: var(--text-1);
-            padding: 0.62rem 0.9rem;
-            font-size: 0.8rem;
-            letter-spacing: 0.06em;
-            border-radius: var(--radius-sm);
+            color: var(--text-2);
+            font-family: inherit;
+            font-size: 0.86rem;
+            font-weight: 500;
+            line-height: 1.3;
+            text-transform: none;
+            letter-spacing: 0;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: all 0.2s ease;
         }
 
-        .market-summary .market-section-toggle:hover {
-            background: rgba(255, 255, 255, 0.08);
+        .bento-explore-pill:hover {
+            background: rgba(255, 255, 255, 0.07);
             border-color: var(--accent);
             color: var(--accent-light);
+            transform: translateY(-1px);
             box-shadow: var(--glow);
         }
 
-        .market-summary .market-section-toggle.active {
+        .bento-explore-pill.active {
             background: rgba(20, 184, 166, 0.14);
             border-color: rgba(20, 184, 166, 0.45);
             color: var(--accent-light);
-            box-shadow: 0 0 14px rgba(20, 184, 166, 0.16);
+            box-shadow: 0 0 12px rgba(20, 184, 166, 0.16);
         }
 
-        .market-summary .market-card {
-            background: rgba(15, 17, 23, 0.48);
-            border-color: rgba(255, 255, 255, 0.09);
+        .bento-pill-caret {
+            font-size: 1.05rem;
+            line-height: 1;
+            opacity: 0.85;
+            flex-shrink: 0;
         }
 
-        .market-summary .market-card:hover {
-            background: rgba(15, 17, 23, 0.7);
-            border-color: rgba(20, 184, 166, 0.45);
+        .bento-explore-pill.active .bento-pill-caret {
+            opacity: 1;
         }
 
-        [data-theme="light"] .market-summary-toggles {
-            border-top-color: rgba(15, 23, 42, 0.08);
+        [data-theme="light"] .bento-explore-pill {
+            background: rgba(255, 255, 255, 0.85);
+            border-color: rgba(15, 23, 42, 0.12);
+            color: var(--text-2);
         }
 
-        [data-theme="light"] .market-summary .market-section-toggle {
-            background: rgba(255, 255, 255, 0.72);
-            border-color: rgba(15, 23, 42, 0.1);
-            color: var(--text-1);
-        }
-
-        [data-theme="light"] .market-summary .market-section-toggle:hover {
-            background: rgba(255, 255, 255, 0.96);
+        [data-theme="light"] .bento-explore-pill:hover {
+            background: var(--surface);
             border-color: var(--accent);
             color: var(--accent-dark);
         }
 
-        [data-theme="light"] .market-summary .market-section-toggle.active {
+        [data-theme="light"] .bento-explore-pill.active {
             background: rgba(20, 184, 166, 0.14);
             border-color: rgba(13, 148, 136, 0.4);
             color: var(--accent-dark);
             box-shadow: none;
         }
 
+        /* Full-width Market Drawer */
+        .market-drawer-panel {
+            padding: 0.9rem 1rem 0.95rem;
+            border: 1px solid var(--border);
+            border-radius: var(--radius-lg);
+            background: linear-gradient(135deg, rgba(20, 184, 166, 0.08), rgba(37, 40, 54, 0.92));
+            box-shadow: var(--shadow-md);
+        }
+
+        [data-theme="light"] .market-drawer-panel {
+            border-color: rgba(13, 148, 136, 0.18);
+            background: linear-gradient(135deg, rgba(20, 184, 166, 0.06), var(--surface));
+        }
+
+        .market-drawer-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            margin-bottom: 0.65rem;
+        }
+
+        .market-drawer-close {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            border-radius: var(--radius-full);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            background: rgba(255, 255, 255, 0.04);
+            color: var(--text-3);
+            font-size: 0.72rem;
+            cursor: pointer;
+            transition: border-color 0.2s ease, color 0.2s ease, background 0.2s ease;
+        }
+
+        .market-drawer-close:hover {
+            border-color: var(--accent);
+            color: var(--text-1);
+        }
+
+        [data-theme="light"] .market-drawer-close {
+            border-color: rgba(15, 23, 42, 0.12);
+            background: rgba(255, 255, 255, 0.85);
+            color: #64748b;
+        }
+
+        [data-theme="light"] .market-drawer-close:hover {
+            border-color: var(--accent-dark);
+            color: var(--text-1);
+        }
+
+        .market-drawer-panel .market-card,
+        .market-summary .market-card {
+            background: rgba(15, 17, 23, 0.48);
+            border-color: rgba(255, 255, 255, 0.09);
+        }
+
+        .market-drawer-panel .market-card:hover,
+        .market-summary .market-card:hover {
+            background: rgba(15, 17, 23, 0.7);
+            border-color: rgba(20, 184, 166, 0.45);
+        }
+
+        [data-theme="light"] .market-drawer-panel .market-card,
         [data-theme="light"] .market-summary .market-card {
             background: rgba(255, 255, 255, 0.85);
             border-color: rgba(15, 23, 42, 0.08);
         }
 
+        [data-theme="light"] .market-drawer-panel .market-card:hover,
         [data-theme="light"] .market-summary .market-card:hover {
             background: #ffffff;
         }
@@ -103,13 +267,37 @@
 
         .market-summary-header {
             display: flex;
-            align-items: flex-start;
+            align-items: center;
             justify-content: space-between;
-            gap: 1rem;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .market-summary-heading {
+            min-width: 0;
+        }
+
+        .market-summary-header-meta {
+            display: flex;
+            align-items: center;
+            gap: 0.55rem;
+            flex-shrink: 0;
+            flex-wrap: wrap;
+            justify-content: flex-end;
+        }
+
+        .market-summary-updated {
+            font-size: 0.8rem;
+            color: var(--text-3);
+            white-space: nowrap;
+        }
+
+        [data-theme="light"] .market-summary-updated {
+            color: #64748b;
         }
 
         .market-summary-kicker {
-            font-size: 0.7rem;
+            font-size: 0.75rem;
             font-weight: 700;
             letter-spacing: 0.12em;
             text-transform: uppercase;
@@ -117,9 +305,10 @@
         }
 
         .market-summary-title {
-            margin-top: 0.25rem;
-            font-size: 1.05rem;
-            line-height: 1.35;
+            margin-top: 0.15rem;
+            font-size: 1.15rem;
+            font-weight: 600;
+            line-height: 1.3;
             color: var(--text-1);
         }
 
@@ -136,18 +325,33 @@
             margin-top: 0.85rem;
         }
 
-        .market-summary-actions {
+        .market-summary-actions,
+        .market-summary-metrics {
             display: flex;
             flex-wrap: wrap;
-            gap: 0.5rem;
-            margin-top: 0.85rem;
+            align-items: center;
+            gap: 0.45rem;
+            margin-top: 0.7rem;
+        }
+
+        .market-metrics-divider {
+            display: inline-block;
+            width: 1px;
+            height: 18px;
+            margin: 0 0.2rem;
+            background: rgba(255, 255, 255, 0.16);
+            flex-shrink: 0;
+        }
+
+        [data-theme="light"] .market-metrics-divider {
+            background: rgba(15, 23, 42, 0.15);
         }
 
         .market-summary-btn,
         .market-summary-pill {
-            padding: 0.4rem 0.65rem;
+            padding: 0.48rem 0.9rem;
             border-radius: var(--radius-full);
-            font-size: 0.78rem;
+            font-size: 0.86rem;
             white-space: nowrap;
         }
 
@@ -184,9 +388,9 @@
         }
 
         .market-summary-badge {
-            padding: 0.4rem 0.7rem;
+            padding: 0.4rem 0.75rem;
             border-radius: var(--radius-full);
-            font-size: 0.72rem;
+            font-size: 0.76rem;
             font-weight: 700;
             letter-spacing: 0.08em;
             text-transform: uppercase;
@@ -436,22 +640,17 @@
         }
 
         .market-toggle-row {
-            display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
             gap: 0.5rem;
             margin-bottom: 0;
         }
 
         .market-selected-row {
-            margin-top: 0.75rem;
+            margin-top: 0;
             margin-bottom: 0;
             animation: fadeSlideIn 0.25s ease forwards;
-        }
-
-        @media (min-width: 700px) {
-            .market-toggle-row {
-                grid-template-columns: repeat(4, minmax(0, 1fr));
-            }
         }
 
         .card-carousel {
@@ -573,13 +772,13 @@
 
         .market-card-symbol {
             font-weight: 700;
-            font-size: 0.84rem;
+            font-size: 0.92rem;
             color: var(--text-1);
             letter-spacing: 0.02em;
         }
 
         .market-card-name {
-            font-size: 0.7rem;
+            font-size: 0.76rem;
             color: var(--text-2);
             margin-top: 0.1rem;
             white-space: nowrap;
@@ -596,7 +795,7 @@
         }
 
         .market-card-price {
-            font-size: 0.96rem;
+            font-size: 1.04rem;
             font-weight: 700;
             color: var(--text-1);
         }
@@ -617,11 +816,11 @@
 
         .market-card-change-value {
             font-weight: 600;
-            font-size: 0.76rem;
+            font-size: 0.82rem;
         }
 
         .market-card-volume {
-            font-size: 0.7rem;
+            font-size: 0.76rem;
             color: var(--text-3);
             flex-basis: 100%;
         }

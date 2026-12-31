@@ -182,11 +182,11 @@ def test_format_analysis_html_with_real_technical_report_renders_strip_tabs_and_
     assert "vs SPY" in rendered
     assert '<p class="tech-takeaway">' in rendered
 
-    # All 4 level tiles: support, resistance, structure invalidation, expected ATR range
-    assert "tile-support" in rendered and "Nearest Support" in rendered
-    assert "tile-resistance" in rendered and "Nearest Resistance" in rendered
-    assert "tile-invalidation" in rendered and "Structure Invalidation" in rendered
-    assert "tile-expected" in rendered and "Expected Range (ATR)" in rendered
+    # All 4 level tiles: support, resistance, invalidation, expected range (with descriptive titles)
+    assert "tile-support" in rendered and ">Support</span>" in rendered and 'title="Nearest support' in rendered
+    assert "tile-resistance" in rendered and ">Resistance</span>" in rendered and 'title="Nearest resistance' in rendered
+    assert "tile-invalidation" in rendered and ">Invalidation</span>" in rendered and 'title="Structure invalidation' in rendered
+    assert "tile-expected" in rendered and ">Expected Range</span>" in rendered and 'title="Expected range (ATR)' in rendered
     assert f"${report.levels.supports[0].price:,.2f}" in rendered
     assert f"${report.levels.resistances[0].price:,.2f}" in rendered
     assert f"${report.levels.invalidation_level.price:,.2f}" in rendered
@@ -342,6 +342,13 @@ def test_frontend_js_and_css_technical_contracts():
         ".tech-regime-badge",
         ".tech-rs-pill",
         ".tech-risk-badge",
+        ".tech-patterns-row",
+        ".tech-patterns-label",
+        ".tech-pattern-badge",
+        ".tech-pattern-badge.is-bullish",
+        ".tech-pattern-badge.is-bearish",
+        ".tech-pattern-badge.is-neutral",
+        ".tech-patterns-detail-list",
         ".tech-detail-panel",
         ".stock-header-price",
         ".stock-header-price.price-up",
@@ -356,7 +363,7 @@ def test_frontend_js_and_css_technical_contracts():
 
 
 def _extract_header_html(rendered: str) -> str:
-    match = re.search(r"<div class='stock-card-header'>(.*?)</div>\s*(?:<p class='stock-company-desc'|<div class='stock-company-desc-wrap'|<div class='analysis-main-split')", rendered, re.DOTALL)
+    match = re.search(r"<div class='stock-card-header'>(.*?)</div>\s*(?:<p class='stock-company-desc'|<div class='stock-company-desc-wrap'|<div class='rec-section-wrap'|<div class='analysis-main-split')", rendered, re.DOTALL)
     assert match is not None
     return match.group(1)
 
@@ -409,3 +416,155 @@ def test_header_shows_flat_price_when_equal_to_yesterday_and_uses_price_history_
     assert "stock-header-price price-flat" in header_html
     assert "$400.00" in header_html
     assert "0.00%" in header_html
+
+
+# ---------------------------------------------------------------------------
+# 5. Observational chart & price-action pattern tags
+# ---------------------------------------------------------------------------
+
+
+def test_patterns_render_in_strip_capped_at_4_and_in_detail_tab_with_semantic_classes():
+    candles = _make_uptrend_with_pullback_and_resistance(300)
+    spy = _make_spy_candles(300)
+    report_dict = analyze_technical(candles, symbol="AAPL", spy_candles=spy).to_dict()
+    report_dict["patterns"] = [
+        {
+            "code": "bull_flag",
+            "name": "Bull Flag",
+            "bias": "bullish",
+            "category": "continuation",
+            "strength": "confirmed",
+            "detail": "Tight 1.2 ATR pullback on light volume after impulse rally.",
+            "reference_level": 212.5,
+        },
+        {
+            "code": "acute_capitulation",
+            "name": "Acute Capitulation",
+            "bias": "bearish",
+            "category": "risk",
+            "strength": "emerging",
+            "detail": "Wide 2.6 ATR down bar on 2.4x average volume.",
+            "reference_level": 198.25,
+        },
+        {
+            "code": "volatility_squeeze",
+            "name": "Volatility Squeeze",
+            "bias": "neutral",
+            "category": "volatility",
+            "strength": "confirmed",
+            "detail": "Bollinger width compressed to 12th percentile.",
+            "reference_level": None,
+        },
+        {
+            "code": "volume_breakout",
+            "name": "Volume Breakout",
+            "bias": "bullish",
+            "category": "breakout",
+            "strength": "confirmed",
+            "detail": "Close above 20-day high on 1.9x relative volume.",
+            "reference_level": 220.0,
+        },
+        {
+            "code": "bull_trap",
+            "name": "Bull Trap",
+            "bias": "bearish",
+            "category": "reversal",
+            "strength": "emerging",
+            "detail": "Failed breakout above prior swing high.",
+            "reference_level": 225.75,
+        },
+    ]
+
+    analysis = _make_analysis(ticker="AAPL", company_name="Apple Inc.", technical_report=report_dict)
+    rendered = FormattingService().format_analysis_html(analysis)
+
+    # Strip section: PATTERNS label + capped at 4 badges
+    strip_match = re.search(
+        r'<section class="tech-setup-strip"[^>]*>(.*?)</section>', rendered, re.DOTALL
+    )
+    assert strip_match is not None
+    strip_html = strip_match.group(1)
+    assert '<div class="tech-patterns-row"' in strip_html
+    assert '<span class="tech-patterns-label">PATTERNS</span>' in strip_html
+    strip_badges = re.findall(r'class="tech-pattern-badge (is-bullish|is-bearish|is-neutral)"', strip_html)
+    assert strip_badges == ["is-bullish", "is-bearish", "is-neutral", "is-bullish"]
+    assert "Bull Flag" in strip_html
+    assert "Acute Capitulation" in strip_html
+    assert "&middot; Emerging" in strip_html
+    assert "Volatility Squeeze" in strip_html
+    assert "Volume Breakout" in strip_html
+    assert "Bull Trap" not in strip_html  # 5th pattern omitted from strip
+    assert 'title="Tight 1.2 ATR pullback on light volume after impulse rally."' in strip_html
+
+    # Detail tab: Detected Patterns subsection lists all 5 patterns with details & reference levels
+    detail_match = re.search(r"<div class='tech-detail-panel'>(.*)", rendered, re.DOTALL)
+    assert detail_match is not None
+    detail_html = detail_match.group(1)
+    assert "Detected Patterns" in detail_html
+    assert "<ul class='tech-patterns-detail-list'>" in detail_html
+    detail_badges = re.findall(r'class="tech-pattern-badge (is-bullish|is-bearish|is-neutral)"', detail_html)
+    assert detail_badges == ["is-bullish", "is-bearish", "is-neutral", "is-bullish", "is-bearish"]
+    assert "Bull Trap" in detail_html
+    assert "Ref $212.50" in detail_html
+    assert "Ref $198.25" in detail_html
+    assert "Ref $220.00" in detail_html
+    assert "Ref $225.75" in detail_html
+    assert "Bollinger width compressed to 12th percentile." in detail_html
+
+
+def test_patterns_xss_escaped_in_name_detail_and_bias():
+    candles = _make_uptrend_with_pullback_and_resistance(300)
+    spy = _make_spy_candles(300)
+    report_dict = analyze_technical(candles, symbol="AAPL", spy_candles=spy).to_dict()
+    xss = '<script>alert("xss")</script><img src=x onerror="evil()">'
+    report_dict["patterns"] = [
+        {
+            "code": "evil",
+            "name": f'Trap " {xss}',
+            "bias": f'bullish" onclick="evil()',
+            "category": "risk",
+            "strength": "emerging",
+            "detail": f'Detail " {xss}',
+            "reference_level": 150.0,
+        }
+    ]
+
+    analysis = _make_analysis(ticker="AAPL", company_name="Apple Inc.", technical_report=report_dict)
+    rendered = FormattingService().format_analysis_html(analysis)
+
+    assert "<script>" not in rendered
+    assert 'onerror="evil()"' not in rendered
+    assert 'onclick="evil()"' not in rendered
+    assert "&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;" in rendered
+    # Unknown/hostile bias safely falls back to is-neutral
+    assert 'class="tech-pattern-badge is-neutral"' in rendered
+
+
+@pytest.mark.parametrize(
+    "bad_patterns",
+    [
+        None,
+        [],
+        "not-a-list",
+        42,
+        [None, "bad", {}, {"name": "   "}, {"name": 123}],
+    ],
+    ids=["none", "empty", "string", "int", "malformed_entries"],
+)
+def test_patterns_missing_empty_or_malformed_fail_open(bad_patterns):
+    candles = _make_uptrend_with_pullback_and_resistance(300)
+    spy = _make_spy_candles(300)
+    report_dict = analyze_technical(candles, symbol="AAPL", spy_candles=spy).to_dict()
+    if bad_patterns is None:
+        report_dict.pop("patterns", None)
+    else:
+        report_dict["patterns"] = bad_patterns
+
+    analysis = _make_analysis(ticker="AAPL", company_name="Apple Inc.", technical_report=report_dict)
+    rendered = FormattingService().format_analysis_html(analysis)
+
+    assert '<section class="tech-setup-strip"' in rendered
+    assert "<div class='tech-detail-panel'>" in rendered
+    assert "tech-patterns-row" not in rendered
+    assert "tech-patterns-detail-list" not in rendered
+    assert "Detected Patterns" not in rendered

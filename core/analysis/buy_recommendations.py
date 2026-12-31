@@ -224,6 +224,18 @@ def _build_horizon_recommendations(
                     "score": round(composite, 1),
                     "rationale": _build_rationale(horizon, cand, target_rating=target_rating),
                     "sub_scores": _build_sub_scores(horizon, cand, h_tech_score),
+                    "score_details": {
+                        "fundamental_summary": (cand.fundamental_summary or "").strip() or None,
+                        "technical_summary": (
+                            (cand.horizon_tech_summaries.get(horizon) or cand.technical_summary or "").strip()
+                            or None
+                        ),
+                        "sentiment_summary": (
+                            (cand.sentiment_summary or "").strip() or None
+                            if cand.sentiment_has_data
+                            else None
+                        ),
+                    },
                     "logo_url": f"/api/logo/{cand.symbol.upper()}",
                     "horizon": horizon,
                 }

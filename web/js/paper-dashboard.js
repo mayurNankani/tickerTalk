@@ -40,7 +40,7 @@
     };
 
     const PROFILE_STORAGE_KEY = 'tickertalk_paper_profile_v1';
-    const VALID_PROFILES = ['025', '050', '075'];
+    const VALID_PROFILES = ['025', '050', '075', 'vwap_pullback', 'orb_rvol', 'vwap_reversion', 'defensive_rs'];
     const loadSavedProfile = () => {
         try {
             if (typeof localStorage === 'undefined') return '075';
@@ -437,6 +437,9 @@
             }
             uiState.cohortUserToggled = true;
             uiState.cohortOpen = Boolean(els.paperCohortDetails.open);
+            if (uiState.cohortOpen && typeof window.scrollRevealIntoView === 'function') {
+                window.scrollRevealIntoView(els.paperCohortDetails, { delayMs: 40, bottomMargin: 32 });
+            }
         });
     }
     if (els.paperFeedMetaDetails) {
@@ -448,6 +451,16 @@
             }
             uiState.feedMetaUserToggled = true;
             uiState.feedMetaOpen = Boolean(els.paperFeedMetaDetails.open);
+            if (uiState.feedMetaOpen && typeof window.scrollRevealIntoView === 'function') {
+                window.scrollRevealIntoView(els.paperFeedMetaDetails, { delayMs: 40, bottomMargin: 32 });
+            }
+        });
+    }
+    if (els.paperMethodologyDetails) {
+        els.paperMethodologyDetails.addEventListener('toggle', () => {
+            if (els.paperMethodologyDetails.open && typeof window.scrollRevealIntoView === 'function') {
+                window.scrollRevealIntoView(els.paperMethodologyDetails, { delayMs: 40, bottomMargin: 32 });
+            }
         });
     }
 

@@ -7,6 +7,7 @@ Adapters/serializers: ``to_legacy_technical_dict(report)`` and ``to_brief_dict(r
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import asdict, replace
 from typing import Any, Dict, Optional
 
 from core.analysis.technical.indicators import (
@@ -14,6 +15,7 @@ from core.analysis.technical.indicators import (
     BarInput,
     clean_candles,
     compute_indicators,
+    reconcile_candles_with_live_price,
     resolve_sector_etf,
 )
 from core.analysis.technical.levels import attach_invalidation_level, compute_levels
@@ -22,6 +24,7 @@ from core.analysis.technical.models import (
     ADXState,
     BollingerBands,
     CleanBar,
+    DetectedPattern,
     ExpectedMoveBand,
     HorizonTechnical,
     IndicatorSnapshot,
@@ -35,6 +38,7 @@ from core.analysis.technical.models import (
     TechnicalReport,
     VolumeMetrics,
 )
+from core.analysis.technical.patterns import detect_patterns
 from core.analysis.technical.regime import DateLike, assess_regime
 from core.analysis.technical.scoring import score_technical_report
 
@@ -99,12 +103,14 @@ def analyze_technical(
         indicators.atr_14,
         regime.trend_regime,
     )
-    return score_technical_report(
+    report = score_technical_report(
         symbol=symbol.strip().upper() if symbol else "",
         indicators=indicators,
         levels=levels,
         regime=regime,
     )
+    patterns = detect_patterns(bars, indicators, levels, regime)
+    return replace(report, patterns=patterns)
 
 
 def to_legacy_technical_dict(report: TechnicalReport) -> Dict[str, Any]:
@@ -281,6 +287,7 @@ def to_brief_dict(report: TechnicalReport) -> Dict[str, Any]:
             }
             for f in reg.risk_flags
         ],
+        "patterns": [asdict(p) for p in report.patterns],
         "bullish_drivers": list(report.bullish_drivers),
         "bearish_drivers": list(report.bearish_drivers),
     }
@@ -290,6 +297,7 @@ __all__ = [
     "ADXState",
     "BollingerBands",
     "CleanBar",
+    "DetectedPattern",
     "ExpectedMoveBand",
     "HorizonTechnical",
     "IndicatorSnapshot",
@@ -305,6 +313,8 @@ __all__ = [
     "TechnicalReport",
     "VolumeMetrics",
     "analyze_technical",
+    "detect_patterns",
+    "reconcile_candles_with_live_price",
     "resolve_sector_etf",
     "to_brief_dict",
     "to_legacy_technical_dict",

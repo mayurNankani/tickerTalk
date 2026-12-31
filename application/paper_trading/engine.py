@@ -34,8 +34,10 @@ from core.paper_trading.calendar import (
     session_for,
     to_market_time,
 )
+from core.paper_trading.alt_strategies import evaluate_profile_entries
 from core.paper_trading.flags import flag
 from core.paper_trading.features import MOMENTUM_ONLY_FEATURE_SCHEMA_VERSION
+from core.paper_trading.profiles import DEFAULT_PROFILE_ID, TradingProfile, get_profile
 from core.paper_trading.ranking import Ranker
 from core.paper_trading.strategy import (
     FEATURE_SCHEMA_VERSION,
@@ -54,7 +56,15 @@ from core.paper_trading.strategy import (
 logger = logging.getLogger("paper_trading")
 
 OUTCOME_MINUTES = (15, 30, 60)
-_EXIT_PRIORITY = ("stop", "flatten", "loss_guardrail", "user_removal", "below_average")
+_EXIT_PRIORITY = (
+    "stop",
+    "flatten",
+    "loss_guardrail",
+    "user_removal",
+    "profit_target",
+    "time_stop",
+    "below_average",
+)
 _ONE_MINUTE = timedelta(minutes=1)
 _ENTRY_GRACE = timedelta(minutes=c.ENTRY_FILL_GRACE_MINUTES)
 _MOMENTUM_ONLY_VERSION = "momentum-only-15m-one-day-v1"
@@ -109,13 +119,21 @@ def _portfolio_from(context: FillContext) -> PortfolioState:
 
 
 def size_entry(
-    context: FillContext, price: float, trade_at: datetime
+    context: FillContext,
+    price: float,
+    trade_at: datetime,
+    *,
+    profile: TradingProfile | None = None,
 ) -> tuple[SizingResult | None, str | None]:
     """Size a pending buy at the observed price, or explain why it is canceled."""
     order = EntryOrder(**context.details["order"])
-    result = size_at_fill(order, price=price, as_of=trade_at, portfolio=_portfolio_from(context))
+    result = size_at_fill(
+        order, price=price, as_of=trade_at, portfolio=_portfolio_from(context), profile=profile
+    )
     if result.block_code:
         return None, flag(result.block_code).message
+    max_positions = profile.max_positions if profile else c.MAX_POSITIONS
+    max_entries = profile.max_new_entries_per_day if profile else c.MAX_NEW_ENTRIES_PER_DAY
     # Live checks against the current account, on top of the decision-time snapshot.
     blocked = None
     if not context.symbol_active:
@@ -124,9 +142,9 @@ def size_entry(
         blocked = flag("data_lost").message
     elif context.symbol in context.held_symbols:
         blocked = flag("already_held").message
-    elif len(context.held_symbols) >= c.MAX_POSITIONS:
+    elif len(context.held_symbols) >= max_positions:
         blocked = flag("position_limit").message
-    elif context.entries_today >= c.MAX_NEW_ENTRIES_PER_DAY:
+    elif context.entries_today >= max_entries:
         blocked = flag("daily_entry_limit").message
     elif not context.marks_fresh:
         blocked = "Blocked: a held stock's price is out of date"
@@ -168,16 +186,26 @@ class PaperTradingEngine:
         *,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
         shadow_rankers: Sequence[Ranker] = (),
-        min_return_30m: float = c.MIN_RETURN_30M,
-        strategy_version: str = c.STRATEGY_VERSION,
-        momentum_only_version: str = _MOMENTUM_ONLY_VERSION,
+        min_return_30m: float | None = None,
+        strategy_version: str | None = None,
+        momentum_only_version: str | None = None,
+        profile: TradingProfile | None = None,
     ):
         self.repository = repository
         self.grace = timedelta(seconds=grace_seconds)
         self.shadow_rankers = tuple(shadow_rankers)
-        self.min_return_30m = float(min_return_30m)
-        self.strategy_version = strategy_version
-        self.momentum_only_version = momentum_only_version
+        self.profile = profile or get_profile(DEFAULT_PROFILE_ID)
+        self.min_return_30m = float(
+            self.profile.min_return_30m if min_return_30m is None else min_return_30m
+        )
+        self.strategy_version = (
+            self.profile.strategy_version if strategy_version is None else strategy_version
+        )
+        self.momentum_only_version = (
+            self.profile.momentum_only_version
+            if momentum_only_version is None
+            else momentum_only_version
+        )
         self.aggregator = MinuteTradeAggregator(
             on_bar=self._on_bar,
             on_trade=self.on_trade,
@@ -296,7 +324,9 @@ class PaperTradingEngine:
                     self.repository.cancel_pending_buys("Canceled: loss limit reached")
         else:
             self.repository.fill_entry(
-                order["id"], trade_at, lambda context: size_entry(context, price, trade_at)
+                order["id"],
+                trade_at,
+                lambda context: size_entry(context, price, trade_at, profile=self.profile),
             )
         self._reload_pending()
         self._reload_position_stops()
@@ -379,6 +409,12 @@ class PaperTradingEngine:
             weekly_loss_halted=guardrails["weekly"]["entry_halted"],
             removal_requested=self.repository.exit_requests(),
             use_vwap=use_vwap,
+            min_hold_minutes=self.profile.min_hold_minutes,
+            exit_vwap_discount=self.profile.exit_vwap_discount,
+            exit_confirmation_minutes=self.profile.exit_confirmation_minutes,
+            enable_vwap_breakdown=self.profile.enable_vwap_breakdown,
+            profit_target_vwap_ratio=self.profile.profit_target_vwap_ratio,
+            max_hold_minutes=self.profile.max_hold_minutes,
         )
         # An exit order stays pending until it fills; it is never canceled or re-timed.
         for decision in decisions:
@@ -411,15 +447,26 @@ class PaperTradingEngine:
             weekly_loss_halted=guardrails["weekly"]["entry_halted"],
             automation_enabled=self.repository.automation_enabled(),
         )
-        decision = evaluate_entries(
-            as_of=last + _ONE_MINUTE,
-            watchlist=watchlist,
-            bars_by_symbol=bars,
-            portfolio=portfolio,
-            shadow_rankers=self.shadow_rankers,
-            use_vwap=use_vwap,
-            min_return_30m=self.min_return_30m,
-        )
+        if self.profile.strategy_kind == "momentum":
+            decision = evaluate_entries(
+                as_of=last + _ONE_MINUTE,
+                watchlist=watchlist,
+                bars_by_symbol=bars,
+                portfolio=portfolio,
+                shadow_rankers=self.shadow_rankers,
+                use_vwap=use_vwap,
+                min_return_30m=self.min_return_30m,
+            )
+        else:
+            decision = evaluate_profile_entries(
+                profile=self.profile,
+                as_of=last + _ONE_MINUTE,
+                watchlist=watchlist,
+                bars_by_symbol=bars,
+                portfolio=portfolio,
+                shadow_rankers=self.shadow_rankers,
+                use_vwap=use_vwap,
+            )
         orders = () if data_lost else decision.orders
         status, label, reason = describe_check(decision, data_lost, len(watchlist))
         bar_at = bar_key(last)

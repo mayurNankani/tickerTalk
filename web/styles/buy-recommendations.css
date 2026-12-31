@@ -1,48 +1,110 @@
-/* === MULTI-HORIZON BUY & SELL RECOMMENDATIONS (EMBEDDED IN LIVE SUMMARY CARD) === */
-.recs-embedded {
-    margin-top: 0.5rem;
+/* === MULTI-HORIZON BUY & SELL RECOMMENDATIONS (STANDALONE CARD) === */
+.recs-section {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 1rem 1.1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: linear-gradient(135deg, rgba(20, 184, 166, 0.08), rgba(37, 40, 54, 0.92));
+    box-shadow: var(--shadow-md);
+}
+
+[data-theme="light"] .recs-section {
+    border-color: rgba(13, 148, 136, 0.18);
+    background: linear-gradient(135deg, rgba(20, 184, 166, 0.06), var(--surface));
+}
+
+.recs-section-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.recs-section-kicker {
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--text-3);
+}
+
+[data-theme="light"] .recs-section-kicker {
+    color: #64748b;
+}
+
+.recs-section-title {
+    margin-top: 0.25rem;
+    font-size: 1.05rem;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--text-1);
+}
+
+.bento-ideas-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin-top: 0.65rem;
 }
 
 .recs-toggle-row {
-    display: grid;
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 0.5rem;
+    margin-top: 0.85rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-@media (min-width: 640px) {
-    .recs-toggle-row {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
+[data-theme="light"] .recs-toggle-row {
+    border-top-color: rgba(15, 23, 42, 0.08);
 }
 
 .recs-toggle-btn {
-    width: 100%;
-    display: flex;
+    width: auto;
+    flex: 0 0 auto;
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 0.5rem;
-    padding: 0.62rem 0.9rem;
-    border-radius: var(--radius-sm);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    gap: 0.45rem;
+    padding: 0.48rem 0.9rem;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.04);
-    color: var(--text-1);
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-2);
+    font-family: inherit;
+    font-size: 0.86rem;
+    font-weight: 500;
+    line-height: 1.3;
+    text-transform: none;
+    letter-spacing: 0;
+    white-space: nowrap;
     cursor: pointer;
     transition: all 0.2s ease;
+}
+
+.bento-ideas-stack .recs-toggle-btn {
+    width: 100%;
+    justify-content: space-between;
+}
+
+.recs-toggle-btn:hover {
+    transform: translateY(-1px);
 }
 
 .recs-toggle-left {
     display: inline-flex;
     align-items: center;
-    gap: 0.45rem;
+    gap: 0.4rem;
 }
 
 .recs-toggle-caret {
-    font-size: 0.78rem;
-    opacity: 0.75;
+    font-size: 1.05rem;
+    line-height: 1;
+    opacity: 0.85;
 }
 
 .recs-toggle-btn.active .recs-toggle-caret {
@@ -55,26 +117,26 @@
     justify-content: center;
     min-width: 1.3rem;
     height: 1.3rem;
-    padding: 0 0.35rem;
+    padding: 0 0.36rem;
     border-radius: var(--radius-full);
-    font-size: 0.7rem;
+    font-size: 0.74rem;
     font-weight: 700;
     background: rgba(148, 163, 184, 0.16);
     color: var(--text-2);
 }
 
-/* Buy toggle matches green market-up heatmap */
+/* Buy toggle pill matches green market-up pill */
 .recs-toggle-btn.is-buy {
-    border-color: rgba(16, 185, 129, 0.28);
-    background: rgba(16, 185, 129, 0.08);
+    border-color: rgba(16, 185, 129, 0.35);
+    background: rgba(255, 255, 255, 0.04);
     color: #34d399;
 }
 
 .recs-toggle-btn.is-buy:hover,
 .recs-toggle-btn.is-buy.active {
-    border-color: rgba(16, 185, 129, 0.52);
-    background: rgba(16, 185, 129, 0.16);
-    box-shadow: 0 0 14px rgba(16, 185, 129, 0.16);
+    border-color: rgba(16, 185, 129, 0.55);
+    background: rgba(16, 185, 129, 0.14);
+    box-shadow: 0 0 12px rgba(16, 185, 129, 0.16);
 }
 
 .recs-toggle-btn.is-buy .recs-toggle-count {
@@ -82,18 +144,18 @@
     color: #34d399;
 }
 
-/* Sell toggle matches red market-down heatmap */
+/* Sell toggle pill matches red market-down pill */
 .recs-toggle-btn.is-sell {
-    border-color: rgba(239, 68, 68, 0.28);
-    background: rgba(239, 68, 68, 0.08);
+    border-color: rgba(239, 68, 68, 0.35);
+    background: rgba(255, 255, 255, 0.04);
     color: #f87171;
 }
 
 .recs-toggle-btn.is-sell:hover,
 .recs-toggle-btn.is-sell.active {
-    border-color: rgba(239, 68, 68, 0.52);
-    background: rgba(239, 68, 68, 0.16);
-    box-shadow: 0 0 14px rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.55);
+    background: rgba(239, 68, 68, 0.14);
+    box-shadow: 0 0 12px rgba(239, 68, 68, 0.16);
 }
 
 .recs-toggle-btn.is-sell .recs-toggle-count {
@@ -102,14 +164,14 @@
 }
 
 [data-theme="light"] .recs-toggle-btn.is-buy {
-    border-color: rgba(16, 185, 129, 0.35);
-    background: rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.4);
+    background: rgba(255, 255, 255, 0.85);
     color: #047857;
 }
 
 [data-theme="light"] .recs-toggle-btn.is-buy:hover,
 [data-theme="light"] .recs-toggle-btn.is-buy.active {
-    background: rgba(16, 185, 129, 0.18);
+    background: rgba(16, 185, 129, 0.14);
     box-shadow: none;
 }
 
@@ -118,14 +180,14 @@
 }
 
 [data-theme="light"] .recs-toggle-btn.is-sell {
-    border-color: rgba(239, 68, 68, 0.32);
-    background: rgba(239, 68, 68, 0.09);
+    border-color: rgba(239, 68, 68, 0.38);
+    background: rgba(255, 255, 255, 0.85);
     color: #b91c1c;
 }
 
 [data-theme="light"] .recs-toggle-btn.is-sell:hover,
 [data-theme="light"] .recs-toggle-btn.is-sell.active {
-    background: rgba(239, 68, 68, 0.16);
+    background: rgba(239, 68, 68, 0.14);
     box-shadow: none;
 }
 
@@ -135,6 +197,10 @@
 
 .recs-collapsible-wrap {
     margin-top: 0.75rem;
+}
+
+.recs-collapsible-wrap.bento-drawer {
+    margin-top: 0;
 }
 
 .buy-recommendations {
@@ -198,16 +264,24 @@
 }
 
 .buy-recs-updated {
-    font-size: 0.75rem;
-    color: var(--text-2);
-    padding: 0.3rem 0.6rem;
-    border-radius: var(--radius-full);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.04);
+    font-size: 0.8rem;
+    color: var(--text-3);
     white-space: nowrap;
 }
 
 [data-theme="light"] .buy-recs-updated {
+    color: #64748b;
+}
+
+.buy-recs-status-pill {
+    padding: 0.2rem 0.55rem;
+    border-radius: var(--radius-full);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-3);
+}
+
+[data-theme="light"] .buy-recs-status-pill {
     border-color: rgba(15, 23, 42, 0.1);
     background: rgba(255, 255, 255, 0.82);
 }
@@ -216,8 +290,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 30px;
-    height: 30px;
+    width: 28px;
+    height: 28px;
     border-radius: var(--radius-full);
     border: 1px solid rgba(255, 255, 255, 0.1);
     background: rgba(255, 255, 255, 0.04);
@@ -231,22 +305,14 @@
     background: rgba(255, 255, 255, 0.82);
 }
 
-.buy-recommendations.is-buy .buy-recs-refresh-btn:hover:not(:disabled) {
-    border-color: rgba(16, 185, 129, 0.5);
-    color: #34d399;
+.buy-recs-refresh-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
 }
 
-.buy-recommendations.is-sell .buy-recs-refresh-btn:hover:not(:disabled) {
-    border-color: rgba(239, 68, 68, 0.5);
-    color: #f87171;
-}
-
-[data-theme="light"] .buy-recommendations.is-buy .buy-recs-refresh-btn:hover:not(:disabled) {
-    color: #059669;
-}
-
-[data-theme="light"] .buy-recommendations.is-sell .buy-recs-refresh-btn:hover:not(:disabled) {
-    color: #dc2626;
+[data-theme="light"] .buy-recs-refresh-btn:hover:not(:disabled) {
+    border-color: var(--accent-dark);
+    color: var(--accent-dark);
 }
 
 .buy-recs-refresh-btn:disabled {
@@ -270,41 +336,41 @@
 }
 
 .buy-recs-tablist {
-    display: grid;
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 0.5rem;
     width: 100%;
-}
-
-@media (min-width: 640px) {
-    .buy-recs-tablist {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
 }
 
 .buy-recs-tab {
-    width: 100%;
-    display: flex;
+    width: auto;
+    flex: 0 0 auto;
+    display: inline-flex;
     align-items: center;
-    justify-content: space-between;
     gap: 0.5rem;
-    padding: 0.62rem 0.9rem;
-    border-radius: var(--radius-sm);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 0.46rem 0.9rem;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border);
     background: rgba(255, 255, 255, 0.04);
-    color: var(--text-1);
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
+    color: var(--text-2);
+    font-size: 0.85rem;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: 0;
     cursor: pointer;
     transition: all 0.2s ease;
     white-space: nowrap;
 }
 
+.buy-recs-tab:hover {
+    transform: translateY(-1px);
+}
+
 [data-theme="light"] .buy-recs-tab {
-    background: rgba(255, 255, 255, 0.72);
-    border-color: rgba(15, 23, 42, 0.1);
+    background: rgba(255, 255, 255, 0.85);
+    border-color: rgba(15, 23, 42, 0.12);
+    color: var(--text-2);
 }
 
 .buy-recommendations.is-buy .buy-recs-tab:hover {
@@ -455,7 +521,8 @@
 }
 
 .buy-recommendations.is-buy .buy-rec-card:hover,
-.buy-recommendations.is-buy .buy-rec-card:focus-visible {
+.buy-recommendations.is-buy .buy-rec-card:focus-visible,
+.buy-recommendations.is-buy .buy-rec-card.is-selected {
     transform: translateY(-2px);
     background: rgba(15, 17, 23, 0.7);
     border-color: rgba(16, 185, 129, 0.5);
@@ -463,8 +530,14 @@
     outline: none;
 }
 
+.buy-recommendations.is-buy .buy-rec-card.is-selected {
+    border-color: rgba(16, 185, 129, 0.72);
+    box-shadow: var(--shadow-sm), 0 0 0 2px rgba(16, 185, 129, 0.22);
+}
+
 .buy-recommendations.is-sell .buy-rec-card:hover,
-.buy-recommendations.is-sell .buy-rec-card:focus-visible {
+.buy-recommendations.is-sell .buy-rec-card:focus-visible,
+.buy-recommendations.is-sell .buy-rec-card.is-selected {
     transform: translateY(-2px);
     background: rgba(15, 17, 23, 0.7);
     border-color: rgba(239, 68, 68, 0.5);
@@ -472,8 +545,15 @@
     outline: none;
 }
 
+.buy-recommendations.is-sell .buy-rec-card.is-selected {
+    border-color: rgba(239, 68, 68, 0.72);
+    box-shadow: var(--shadow-sm), 0 0 0 2px rgba(239, 68, 68, 0.22);
+}
+
 [data-theme="light"] .buy-recommendations.is-buy .buy-rec-card:hover,
-[data-theme="light"] .buy-recommendations.is-sell .buy-rec-card:hover {
+[data-theme="light"] .buy-recommendations.is-sell .buy-rec-card:hover,
+[data-theme="light"] .buy-recommendations.is-buy .buy-rec-card.is-selected,
+[data-theme="light"] .buy-recommendations.is-sell .buy-rec-card.is-selected {
     background: #ffffff;
 }
 
@@ -506,19 +586,19 @@
 }
 
 .buy-rec-symbol {
-    font-size: 0.96rem;
+    font-size: 1.02rem;
     font-weight: 700;
     color: var(--text-1);
     line-height: 1.2;
 }
 
 .buy-rec-name {
-    font-size: 0.76rem;
+    font-size: 0.82rem;
     color: var(--text-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 130px;
+    max-width: 150px;
 }
 
 .buy-rec-badge {
@@ -561,13 +641,13 @@
 }
 
 .buy-rec-price {
-    font-size: 1.1rem;
+    font-size: 1.16rem;
     font-weight: 700;
     color: var(--text-1);
 }
 
 .buy-rec-change {
-    font-size: 0.8rem;
+    font-size: 0.86rem;
     font-weight: 600;
 }
 
@@ -588,9 +668,9 @@
 }
 
 .buy-rec-rationale {
-    font-size: 0.78rem;
+    font-size: 0.84rem;
     color: var(--text-2);
-    line-height: 1.4;
+    line-height: 1.45;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -602,8 +682,8 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.4rem;
-    flex-wrap: wrap;
+    gap: 0.3rem;
+    flex-wrap: nowrap;
     padding-top: 0.45rem;
     border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -615,14 +695,16 @@
 .buy-rec-pills {
     display: flex;
     align-items: center;
-    gap: 0.3rem;
-    flex-wrap: wrap;
+    gap: 0.22rem;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow: hidden;
 }
 
 .buy-rec-pill {
-    font-size: 0.68rem;
+    font-size: 0.69rem;
     font-weight: 600;
-    padding: 0.14rem 0.42rem;
+    padding: 0.12rem 0.34rem;
     border-radius: 6px;
     background: rgba(148, 163, 184, 0.14);
     color: var(--text-2);
@@ -630,11 +712,19 @@
 }
 
 .buy-rec-cta {
-    font-size: 0.72rem;
+    appearance: none;
+    background: transparent;
+    border: 1px solid transparent;
+    padding: 0.16rem 0.36rem;
+    border-radius: var(--radius-full);
+    font-family: inherit;
+    font-size: 0.74rem;
     font-weight: 600;
     color: #34d399;
-    opacity: 0.75;
-    transition: opacity 0.18s ease, transform 0.18s ease;
+    opacity: 0.85;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: opacity 0.18s ease, transform 0.18s ease, background 0.18s ease, border-color 0.18s ease;
     white-space: nowrap;
 }
 
@@ -651,9 +741,418 @@
 }
 
 .buy-rec-card:hover .buy-rec-cta,
-.buy-rec-card:focus-visible .buy-rec-cta {
+.buy-rec-card:focus-visible .buy-rec-cta,
+.buy-rec-cta:hover,
+.buy-rec-cta:focus-visible {
     opacity: 1;
+}
+
+.buy-recommendations.is-buy .buy-rec-cta:hover,
+.buy-recommendations.is-buy .buy-rec-cta:focus-visible {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(16, 185, 129, 0.36);
     transform: translateX(2px);
+    outline: none;
+}
+
+.buy-recommendations.is-sell .buy-rec-cta:hover,
+.buy-recommendations.is-sell .buy-rec-cta:focus-visible {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.36);
+    transform: translateX(2px);
+    outline: none;
+}
+
+[data-theme="light"] .buy-recommendations.is-buy .buy-rec-cta:hover,
+[data-theme="light"] .buy-recommendations.is-buy .buy-rec-cta:focus-visible {
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.32);
+}
+
+[data-theme="light"] .buy-recommendations.is-sell .buy-rec-cta:hover,
+[data-theme="light"] .buy-recommendations.is-sell .buy-rec-cta:focus-visible {
+    background: rgba(239, 68, 68, 0.11);
+    border-color: rgba(239, 68, 68, 0.3);
+}
+
+/* Inline Score Breakdown Panel */
+.buy-rec-breakdown-wrap {
+    margin-top: 0.9rem;
+}
+
+.buy-rec-breakdown {
+    padding: 1rem 1.05rem;
+    border-radius: var(--radius-md);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(15, 17, 23, 0.72);
+    box-shadow: var(--shadow-sm);
+}
+
+.buy-recommendations.is-buy .buy-rec-breakdown {
+    border-color: rgba(16, 185, 129, 0.38);
+    background: linear-gradient(160deg, rgba(16, 185, 129, 0.1), rgba(15, 17, 23, 0.78) 42%);
+}
+
+.buy-recommendations.is-sell .buy-rec-breakdown {
+    border-color: rgba(239, 68, 68, 0.38);
+    background: linear-gradient(160deg, rgba(239, 68, 68, 0.1), rgba(15, 17, 23, 0.78) 42%);
+}
+
+[data-theme="light"] .buy-rec-breakdown {
+    background: #ffffff;
+    border-color: rgba(15, 23, 42, 0.12);
+}
+
+[data-theme="light"] .buy-recommendations.is-buy .buy-rec-breakdown {
+    border-color: rgba(16, 185, 129, 0.38);
+    background: linear-gradient(160deg, rgba(16, 185, 129, 0.07), #ffffff 42%);
+}
+
+[data-theme="light"] .buy-recommendations.is-sell .buy-rec-breakdown {
+    border-color: rgba(239, 68, 68, 0.36);
+    background: linear-gradient(160deg, rgba(239, 68, 68, 0.06), #ffffff 42%);
+}
+
+.buy-rec-breakdown-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="light"] .buy-rec-breakdown-header {
+    border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
+.buy-rec-breakdown-id {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    min-width: 0;
+}
+
+.buy-rec-breakdown-title-wrap {
+    min-width: 0;
+}
+
+.buy-rec-breakdown-title {
+    display: flex;
+    align-items: baseline;
+    gap: 0.38rem;
+    flex-wrap: wrap;
+    line-height: 1.25;
+}
+
+.buy-rec-breakdown-symbol {
+    font-size: 1rem;
+    font-weight: 700;
+    color: var(--text-1);
+}
+
+.buy-rec-breakdown-sep {
+    color: var(--text-3);
+}
+
+.buy-rec-breakdown-name {
+    font-size: 0.84rem;
+    font-weight: 500;
+    color: var(--text-2);
+}
+
+.buy-rec-breakdown-price-meta {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+    margin-top: 0.15rem;
+}
+
+.buy-rec-breakdown-price {
+    font-size: 0.92rem;
+    font-weight: 700;
+    color: var(--text-1);
+}
+
+.buy-rec-breakdown-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+}
+
+.buy-rec-breakdown-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--radius-full);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text-2);
+    font-size: 0.8rem;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.buy-rec-breakdown-close:hover,
+.buy-rec-breakdown-close:focus-visible {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.24);
+    color: var(--text-1);
+    outline: none;
+}
+
+[data-theme="light"] .buy-rec-breakdown-close {
+    border-color: rgba(15, 23, 42, 0.12);
+    background: rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="light"] .buy-rec-breakdown-close:hover,
+[data-theme="light"] .buy-rec-breakdown-close:focus-visible {
+    background: rgba(15, 23, 42, 0.09);
+    border-color: rgba(15, 23, 42, 0.22);
+    color: var(--text-1);
+}
+
+.buy-rec-formula {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.6rem;
+    flex-wrap: wrap;
+    margin-top: 0.75rem;
+}
+
+.buy-rec-formula-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.3rem 0.65rem;
+    border-radius: var(--radius-full);
+    font-size: 0.76rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background: rgba(148, 163, 184, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--text-1);
+}
+
+.buy-recommendations.is-buy .buy-rec-formula-pill {
+    background: rgba(16, 185, 129, 0.13);
+    border-color: rgba(16, 185, 129, 0.28);
+    color: #a7f3d0;
+}
+
+.buy-recommendations.is-sell .buy-rec-formula-pill {
+    background: rgba(239, 68, 68, 0.13);
+    border-color: rgba(239, 68, 68, 0.28);
+    color: #fecaca;
+}
+
+[data-theme="light"] .buy-recommendations.is-buy .buy-rec-formula-pill {
+    background: rgba(16, 185, 129, 0.1);
+    border-color: rgba(16, 185, 129, 0.28);
+    color: #065f46;
+}
+
+[data-theme="light"] .buy-recommendations.is-sell .buy-rec-formula-pill {
+    background: rgba(239, 68, 68, 0.09);
+    border-color: rgba(239, 68, 68, 0.26);
+    color: #991b1b;
+}
+
+.buy-rec-threshold-hint {
+    font-size: 0.72rem;
+    font-weight: 500;
+    color: var(--text-3);
+    white-space: nowrap;
+}
+
+.buy-rec-comp-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    margin-top: 0.85rem;
+}
+
+.buy-rec-comp-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    padding: 0.65rem 0.75rem;
+    border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+[data-theme="light"] .buy-rec-comp-row {
+    background: rgba(15, 23, 42, 0.025);
+    border-color: rgba(15, 23, 42, 0.07);
+}
+
+.buy-rec-comp-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.buy-rec-comp-label-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+}
+
+.buy-rec-comp-label {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-1);
+}
+
+.buy-rec-comp-weight {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 0.12rem 0.42rem;
+    border-radius: var(--radius-full);
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--text-2);
+    font-variant-numeric: tabular-nums;
+}
+
+.buy-rec-comp-metrics {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.55rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.buy-rec-comp-score {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-1);
+}
+
+.buy-rec-comp-pts {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: #34d399;
+}
+
+.buy-recommendations.is-sell .buy-rec-comp-pts {
+    color: #f87171;
+}
+
+[data-theme="light"] .buy-rec-comp-pts {
+    color: #059669;
+}
+
+[data-theme="light"] .buy-recommendations.is-sell .buy-rec-comp-pts {
+    color: #dc2626;
+}
+
+.buy-rec-comp-bar-track {
+    width: 100%;
+    height: 7px;
+    border-radius: var(--radius-full);
+    background: rgba(148, 163, 184, 0.18);
+    overflow: hidden;
+}
+
+[data-theme="light"] .buy-rec-comp-bar-track {
+    background: rgba(15, 23, 42, 0.09);
+}
+
+.buy-rec-comp-bar {
+    height: 100%;
+    border-radius: var(--radius-full);
+    background: linear-gradient(90deg, #10b981, #34d399);
+    transition: width 0.28s ease;
+}
+
+.buy-recommendations.is-sell .buy-rec-comp-bar {
+    background: linear-gradient(90deg, #dc2626, #f87171);
+}
+
+.buy-rec-comp-bar.is-neutral,
+.buy-recommendations.is-sell .buy-rec-comp-bar.is-neutral {
+    background: rgba(148, 163, 184, 0.55);
+}
+
+.buy-rec-comp-summary {
+    margin: 0.1rem 0 0;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--text-2);
+}
+
+.buy-rec-comp-summary.is-neutral {
+    color: var(--text-3);
+    font-style: italic;
+}
+
+.buy-rec-breakdown-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-top: 0.85rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-theme="light"] .buy-rec-breakdown-footer {
+    border-top-color: rgba(15, 23, 42, 0.08);
+}
+
+.buy-rec-breakdown-rationale {
+    margin: 0;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--text-2);
+    flex: 1 1 240px;
+}
+
+.buy-rec-breakdown-cta {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.52rem 1rem;
+    border-radius: var(--radius-sm);
+    border: 1px solid rgba(16, 185, 129, 0.55);
+    background: linear-gradient(135deg, #10b981, #059669);
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 0.82rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease;
+    white-space: nowrap;
+}
+
+.buy-rec-breakdown-cta:hover,
+.buy-rec-breakdown-cta:focus-visible {
+    transform: translateY(-1px);
+    filter: brightness(1.06);
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.28);
+    outline: none;
+}
+
+.buy-recommendations.is-sell .buy-rec-breakdown-cta {
+    border-color: rgba(239, 68, 68, 0.55);
+    background: linear-gradient(135deg, #ef4444, #dc2626);
+}
+
+.buy-recommendations.is-sell .buy-rec-breakdown-cta:hover,
+.buy-recommendations.is-sell .buy-rec-breakdown-cta:focus-visible {
+    box-shadow: 0 4px 14px rgba(239, 68, 68, 0.28);
 }
 
 /* Skeleton / Loading / Warming / Empty / Error States */

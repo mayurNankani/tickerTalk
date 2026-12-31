@@ -114,7 +114,12 @@ class FormattingService(
             fallback="",
         )
 
-        split_class = "analysis-main-split" if price_chart_html else "analysis-main-split no-chart"
+        split_classes = ["analysis-main-split"]
+        if not price_chart_html:
+            split_classes.append("no-chart")
+        if technical_setup_html:
+            split_classes.append("has-tech-setup")
+        split_class = " ".join(split_classes)
 
         return (
             f"<div class='analysis-block stock-card' data-ticker='{ticker}'>"
@@ -126,12 +131,12 @@ class FormattingService(
             f"{header_price_html}"
             "</div>"
             f"{description_html}"
+            f"<div class='rec-section-wrap'>{recommendations_html}</div>"
+            f"{horizon_panels_html}"
             f"<div class='{split_class}'>"
             f"{price_chart_html}"
-            f"<div class='rec-section-wrap'>{recommendations_html}</div>"
-            "</div>"
-            f"{horizon_panels_html}"
             f"{technical_setup_html}"
+            "</div>"
             f"{detail_tabs_html}"
             "</div>"
         )

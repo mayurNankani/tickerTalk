@@ -44,13 +44,13 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
         // Enforce fixed height to prevent Chart.js responsive growth loops
         const container = document.getElementById(chartId);
         if (container) {
-            container.style.height = '316px';
+            container.style.height = '376px';
         }
 
         // Ensure canvas is visible (Chart.js destroy() restores prior inline display style)
         canvasEl.style.display = 'block';
-        canvasEl.style.height = '300px';
-        canvasEl.style.maxHeight = '300px';
+        canvasEl.style.height = '360px';
+        canvasEl.style.maxHeight = '360px';
         let measured = 0;
         try {
             measured = canvasEl.clientWidth
@@ -66,7 +66,7 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
         } catch (e) {
             canvasEl.width = 600;
         }
-        canvasEl.height = 300;
+        canvasEl.height = 360;
 
         const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
         const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
@@ -85,28 +85,50 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
         const maxVolume = hasVolume ? Math.max(...positiveVolumes) : 0;
 
         let levels = prevState.levels || null;
-        if (!levels && container) {
+        let smaSeries = prevState.series || null;
+        if ((!levels || !smaSeries) && container) {
             const initial = readInitialChartData(container);
-            if (initial && initial.levels) levels = initial.levels;
+            if (initial) {
+                if (!levels && initial.levels) levels = initial.levels;
+                if (!smaSeries && initial.series && initial.period === period) {
+                    smaSeries = initial.series;
+                }
+            }
         }
-        const showLevels = Boolean(prevState.showLevels && levels);
+        const selectedIndicators = prevState.selectedIndicators instanceof Set
+            ? prevState.selectedIndicators
+            : (typeof normalizeSelectedIndicators === 'function'
+                ? normalizeSelectedIndicators(prevState.selectedIndicators)
+                : new Set(Array.isArray(prevState.selectedIndicators) ? prevState.selectedIndicators : []));
+        const showLevels = selectedIndicators.size > 0;
         chartOverlayState.set(chartId, {
             dates,
             prices,
             volumes: resolvedVolumes,
             period,
             levels,
+            series: smaSeries,
+            selectedIndicators,
             showLevels
         });
+        if (container && typeof ensureLevelsToggleButton === 'function') {
+            ensureLevelsToggleButton(container, levels);
+        }
 
-        const overlayDatasets = showLevels
-            ? buildLevelOverlayDatasets(dates, levels, isDark).map(ds => Object.assign({ yAxisID: 'y', order: 0 }, ds))
+        const overlayDatasets = selectedIndicators.size > 0
+            ? buildLevelOverlayDatasets(dates, levels, isDark, {
+                period,
+                prices,
+                smaSeries,
+                selectedIndicators
+            }).map(ds => Object.assign({ yAxisID: 'y', order: 0 }, ds))
             : [];
         const hasOverlays = overlayDatasets.length > 0;
 
         const datasets = [{
             type: 'line',
             label: (hasOverlays || hasVolume) ? 'Price' : '',
+            isPriceSeries: true,
             data: prices,
             yAxisID: 'y',
             order: 1,
@@ -302,6 +324,23 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
                         display: hasOverlays,
                         position: 'top',
                         align: 'end',
+                        onClick(e, legendItem, legend) {
+                            const dsIndex = legendItem && legendItem.datasetIndex;
+                            const chartDatasets = legend && legend.chart && legend.chart.data && legend.chart.data.datasets;
+                            const ds = (chartDatasets && dsIndex != null) ? chartDatasets[dsIndex] : null;
+                            if (dsIndex === 0 || (ds && ds.isPriceSeries)) {
+                                return;
+                            }
+                            if (
+                                typeof Chart !== 'undefined'
+                                && Chart.defaults
+                                && Chart.defaults.plugins
+                                && Chart.defaults.plugins.legend
+                                && typeof Chart.defaults.plugins.legend.onClick === 'function'
+                            ) {
+                                Chart.defaults.plugins.legend.onClick.call(this, e, legendItem, legend);
+                            }
+                        },
                         labels: {
                             boxWidth: 16,
                             boxHeight: 2,
@@ -317,12 +356,34 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
                     tooltip: {
                         mode: 'index',
                         intersect: false,
-                        backgroundColor: isDark ? 'rgba(26,29,39,0.95)' : 'rgba(255,255,255,0.98)',
-                        titleColor: isDark ? '#f1f5f9' : '#0f172a',
-                        bodyColor: isDark ? '#94a3b8' : '#475569',
-                        borderColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(0,0,0,0.08)',
+                        filter: (tooltipItem) => !(tooltipItem && tooltipItem.dataset && tooltipItem.dataset.isVolumeBar),
+                        backgroundColor: isDark ? 'rgba(26,29,39,0.96)' : 'rgba(255,255,255,0.98)',
+                        titleColor: isDark ? '#f8fafc' : '#0f172a',
+                        bodyColor: isDark ? '#e2e8f0' : '#334155',
+                        borderColor: isDark ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.1)',
                         borderWidth: 1,
+                        multiKeyBackground: 'transparent',
+                        boxWidth: 10,
+                        boxHeight: 10,
+                        boxPadding: 5,
                         callbacks: {
+                            labelColor: (context) => {
+                                const ds = (context && context.dataset) || {};
+                                if (ds.isVolumeBar) {
+                                    const idx = context.dataIndex;
+                                    const curr = Number(prices[idx]);
+                                    const prev = idx > 0 ? Number(prices[idx - 1]) : NaN;
+                                    const isUp = (Number.isFinite(curr) && Number.isFinite(prev))
+                                        ? curr >= prev
+                                        : trendPositive;
+                                    const volColor = isUp ? '#10b981' : '#ef4444';
+                                    return { borderColor: volColor, backgroundColor: volColor, borderRadius: 2 };
+                                }
+                                const solid = (typeof ds.borderColor === 'string' && ds.borderColor)
+                                    ? ds.borderColor
+                                    : color;
+                                return { borderColor: solid, backgroundColor: solid, borderRadius: 2 };
+                            },
                             // Format hover tooltip title with human-readable full date (+ time on intraday)
                             title: (items) => {
                                 try {

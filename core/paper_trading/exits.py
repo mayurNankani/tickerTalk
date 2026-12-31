@@ -29,6 +29,8 @@ _MESSAGES = {
     "flatten": "Exit: end-of-day close-out",
     "loss_guardrail": "Exit: loss limit reached",
     "user_removal": "Exit: removed from watchlist",
+    "profit_target": "Exit: profit target reached at VWAP",
+    "time_stop": "Exit: maximum holding time reached",
     "below_average": "Exit: price stayed below today's average price",
 }
 
@@ -36,7 +38,7 @@ _MESSAGES = {
 @dataclass(frozen=True)
 class ExitDecision:
     symbol: str
-    code: str  # stop | flatten | loss_guardrail | user_removal | below_average
+    code: str  # stop | flatten | loss_guardrail | user_removal | profit_target | time_stop | below_average
     message: str
     bar_at: str  # label of the last completed minute when decided
 
@@ -50,6 +52,12 @@ def evaluate_exit(
     weekly_loss_halted: bool = False,
     removal_requested: bool = False,
     use_vwap: bool = True,
+    min_hold_minutes: int = c.MIN_HOLD_MINUTES,
+    exit_vwap_discount: float = c.EXIT_VWAP_DISCOUNT,
+    exit_confirmation_minutes: int = c.EXIT_CONFIRMATION_MINUTES,
+    enable_vwap_breakdown: bool = True,
+    profit_target_vwap_ratio: float | None = None,
+    max_hold_minutes: int | None = None,
 ) -> ExitDecision | None:
     now = to_market_time(as_of)
     last = last_completed_minute(now)
@@ -78,15 +86,27 @@ def evaluate_exit(
         return decide("loss_guardrail")
     if removal_requested:
         return decide("user_removal")
-    if not use_vwap:
+    if use_vwap and profit_target_vwap_ratio is not None:
+        bar = observed.get(last)
+        average = vwap_at(observed, last) if bar is not None else None
+        if (
+            bar is not None
+            and average is not None
+            and (last > entered or (last == entered and opened == entered))
+            and bar.close >= average * profit_target_vwap_ratio - c.EPSILON
+        ):
+            return decide("profit_target")
+    if max_hold_minutes is not None and now - opened >= timedelta(minutes=max_hold_minutes):
+        return decide("time_stop")
+    if not use_vwap or not enable_vwap_breakdown:
         return None
-    if now - opened < timedelta(minutes=c.MIN_HOLD_MINUTES):
+    if now - opened < timedelta(minutes=min_hold_minutes):
         return None
-    for offset in range(c.EXIT_CONFIRMATION_MINUTES):
+    for offset in range(exit_confirmation_minutes):
         minute = last - timedelta(minutes=offset)
         bar = observed.get(minute)
         average = vwap_at(observed, minute) if bar else None
-        if average is None or bar.close > average * (1 - c.EXIT_VWAP_DISCOUNT) + c.EPSILON:
+        if average is None or bar.close > average * (1 - exit_vwap_discount) + c.EPSILON:
             return None
     return decide("below_average")
 
@@ -100,6 +120,12 @@ def evaluate_exits(
     weekly_loss_halted: bool = False,
     removal_requested: Collection[str] = (),
     use_vwap: bool = True,
+    min_hold_minutes: int = c.MIN_HOLD_MINUTES,
+    exit_vwap_discount: float = c.EXIT_VWAP_DISCOUNT,
+    exit_confirmation_minutes: int = c.EXIT_CONFIRMATION_MINUTES,
+    enable_vwap_breakdown: bool = True,
+    profit_target_vwap_ratio: float | None = None,
+    max_hold_minutes: int | None = None,
 ) -> tuple[ExitDecision, ...]:
     decisions = (
         evaluate_exit(
@@ -110,6 +136,12 @@ def evaluate_exits(
             weekly_loss_halted=weekly_loss_halted,
             removal_requested=position.symbol in removal_requested,
             use_vwap=use_vwap,
+            min_hold_minutes=min_hold_minutes,
+            exit_vwap_discount=exit_vwap_discount,
+            exit_confirmation_minutes=exit_confirmation_minutes,
+            enable_vwap_breakdown=enable_vwap_breakdown,
+            profit_target_vwap_ratio=profit_target_vwap_ratio,
+            max_hold_minutes=max_hold_minutes,
         )
         for position in sorted(positions, key=lambda item: item.symbol)
     )
