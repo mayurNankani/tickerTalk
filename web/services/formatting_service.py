@@ -12,6 +12,7 @@ from .formatting import (
     FormattingChartMixin,
     FormattingComparisonMixin,
     FormattingDetailTabsMixin,
+    FormattingFundamentalMixin,
     FormattingMarketPulseMixin,
     FormattingRecommendationsMixin,
     FormattingTechnicalMixin,
@@ -37,6 +38,7 @@ class FormattingService(
     FormattingTextMixin,
     FormattingChartMixin,
     FormattingRecommendationsMixin,
+    FormattingFundamentalMixin,
     FormattingTechnicalMixin,
     FormattingDetailTabsMixin,
     FormattingComparisonMixin,
@@ -59,6 +61,11 @@ class FormattingService(
         peers = getattr(analysis, "peers", []) or []
         technical_report = self._safe_call(
             self._extract_technical_report,
+            analysis,
+            fallback=None,
+        )
+        fundamental_report = self._safe_call(
+            self._extract_fundamental_report,
             analysis,
             fallback=None,
         )
@@ -110,6 +117,7 @@ class FormattingService(
             peers=peers,
             news_result=news_result,
             technical_report=technical_report,
+            fundamental_report=fundamental_report,
             card_uid=card_uid,
             fallback="",
         )

@@ -1,0 +1,216 @@
+/* === 5-PILLAR FUNDAMENTALS DETAIL TAB === */
+.fund-detail-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 0.9rem;
+}
+
+.fund-detail-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    padding: 0.65rem 0.85rem;
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+}
+
+.fund-detail-score-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+}
+
+.fund-detail-score {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--text-1);
+    font-variant-numeric: tabular-nums;
+}
+
+.fund-detail-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.fund-meta-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.18rem 0.55rem;
+    border-radius: var(--radius-full);
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: var(--surface-3);
+    color: var(--text-2);
+    border: 1px solid var(--border);
+}
+
+.fund-meta-pill.is-profile {
+    color: #818cf8;
+    border-color: rgba(129, 140, 248, 0.35);
+    background: rgba(129, 140, 248, 0.1);
+}
+
+.fund-meta-pill.conf-high {
+    color: #10b981;
+    border-color: rgba(16, 185, 129, 0.32);
+    background: rgba(16, 185, 129, 0.1);
+}
+
+.fund-meta-pill.conf-moderate {
+    color: #f59e0b;
+    border-color: rgba(245, 158, 11, 0.32);
+    background: rgba(245, 158, 11, 0.1);
+}
+
+.fund-meta-pill.conf-low {
+    color: #ef4444;
+    border-color: rgba(239, 68, 68, 0.32);
+    background: rgba(239, 68, 68, 0.1);
+}
+
+.fund-risk-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.fund-risk-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.2rem 0.58rem;
+    border-radius: var(--radius-full);
+    font-size: 0.73rem;
+    font-weight: 600;
+}
+
+.fund-risk-pill.sev-high {
+    color: #f87171;
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.32);
+}
+
+.fund-risk-pill.sev-medium {
+    color: #fbbf24;
+    background: rgba(245, 158, 11, 0.14);
+    border: 1px solid rgba(245, 158, 11, 0.32);
+}
+
+.fund-risk-pill.sev-low {
+    color: var(--text-2);
+    background: var(--surface-3);
+    border: 1px solid var(--border);
+}
+
+.fund-pillars-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 0.6rem;
+}
+
+.fund-pillar-card {
+    padding: 0.65rem 0.75rem;
+    border-radius: var(--radius-md);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.fund-pillar-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.4rem;
+}
+
+.fund-pillar-name {
+    font-size: 0.76rem;
+    font-weight: 600;
+    color: var(--text-1);
+}
+
+.fund-pillar-weight {
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--text-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.fund-pillar-score-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.fund-pillar-score {
+    font-size: 0.92rem;
+    font-weight: 700;
+    min-width: 1.75rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.fund-pillar-score.tone-strong { color: #10b981; }
+.fund-pillar-score.tone-good { color: #34d399; }
+.fund-pillar-score.tone-neutral { color: #f59e0b; }
+.fund-pillar-score.tone-weak { color: #ef4444; }
+
+.fund-pillar-bar-track {
+    flex: 1 1 auto;
+    height: 6px;
+    border-radius: var(--radius-full);
+    background: var(--surface-3);
+    overflow: hidden;
+}
+
+.fund-pillar-bar {
+    height: 100%;
+    border-radius: var(--radius-full);
+    transition: width 0.3s ease;
+}
+
+.fund-pillar-bar.tone-strong { background: #10b981; }
+.fund-pillar-bar.tone-good { background: #34d399; }
+.fund-pillar-bar.tone-neutral { background: #f59e0b; }
+.fund-pillar-bar.tone-weak { background: #ef4444; }
+
+.fund-pillar-summary {
+    margin: 0;
+    font-size: 0.73rem;
+    line-height: 1.38;
+    color: var(--text-3);
+}
+
+.fund-horizons-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.65rem;
+}
+
+.fund-table-pillar {
+    font-size: 0.71rem;
+    color: var(--text-3);
+}
+
+.fund-metric-score {
+    display: inline-block;
+    min-width: 1.8rem;
+    text-align: center;
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.fund-metric-score.status-strong { background: rgba(16, 185, 129, 0.16); color: #10b981; }
+.fund-metric-score.status-good { background: rgba(52, 211, 153, 0.14); color: #34d399; }
+.fund-metric-score.status-neutral { background: var(--surface-3); color: var(--text-2); }
+.fund-metric-score.status-weak { background: rgba(245, 158, 11, 0.16); color: #f59e0b; }
+.fund-metric-score.status-risk { background: rgba(239, 68, 68, 0.16); color: #ef4444; }

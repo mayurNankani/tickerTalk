@@ -16,8 +16,7 @@ from zoneinfo import ZoneInfo
 from core.models import RecommendationReport, RecommendationDetail
 from core.analysis.recommendation_engine import (
     ComponentScores,
-    compute_weighted_score,
-    derive_rating,
+    evaluate_horizon_recommendation,
 )
 from core.analysis.technical import (
     analyze_technical,
@@ -319,6 +318,24 @@ class StockAnalysisUseCase:
             fundamental=float(fundamental.get("score", 50.0)),
             technical=float(technical.get("score", 50.0)),
             sentiment=float(sentiment.get("score", 50.0)),
+            fundamental_has_data=bool(fundamental.get("has_data", True)),
+            technical_has_data=bool(technical.get("has_data", True)),
+            sentiment_has_data=bool(sentiment.get("has_data", False)),
+            fundamental_confidence=(
+                float(fundamental["confidence"])
+                if fundamental.get("confidence") is not None
+                else None
+            ),
+            technical_confidence=(
+                float(technical["confidence"])
+                if technical.get("confidence") is not None
+                else None
+            ),
+            sentiment_confidence=(
+                float(sentiment["confidence"])
+                if sentiment.get("has_data") and sentiment.get("confidence") is not None
+                else None
+            ),
         )
 
         horizon_tech_scores = (
@@ -331,8 +348,36 @@ class StockAnalysisUseCase:
             if isinstance(technical.get("horizon_summaries"), dict)
             else {}
         )
+        horizon_fund_scores = (
+            fundamental.get("horizon_scores")
+            if isinstance(fundamental.get("horizon_scores"), dict)
+            else {}
+        )
+        horizon_fund_summaries = (
+            fundamental.get("horizon_summaries")
+            if isinstance(fundamental.get("horizon_summaries"), dict)
+            else {}
+        )
 
-        # Horizons using untouched engine weights with horizon-specific technical sub-scores
+        # Collect combined risk flag codes from technical regime + fundamental engine
+        combined_risk_codes: List[str] = []
+        if isinstance(tech_report_dict, dict):
+            regime_dict = tech_report_dict.get("regime")
+            if isinstance(regime_dict, dict):
+                for rf in regime_dict.get("risk_flags") or []:
+                    code = rf.get("code") if isinstance(rf, dict) else getattr(rf, "code", None)
+                    if code:
+                        combined_risk_codes.append(str(code))
+        for rf in fundamental.get("risk_flags") or []:
+            code = rf.get("code") if isinstance(rf, dict) else getattr(rf, "code", None)
+            if code:
+                combined_risk_codes.append(str(code))
+        for code in fundamental.get("risk_flag_codes") or []:
+            if code and str(code) not in combined_risk_codes:
+                combined_risk_codes.append(str(code))
+
+        # Horizons using recommendation_engine with horizon-specific sub-scores,
+        # missing-sentiment re-normalization, low-confidence shrinkage, and guardrails
         horizons = {}
         for horizon in ("short", "medium", "long"):
             if not has_horizon_data(horizon, fundamental, technical):
@@ -343,27 +388,43 @@ class StockAnalysisUseCase:
                 continue
             h_tech_raw = horizon_tech_scores.get(horizon)
             h_tech_score = float(h_tech_raw) if h_tech_raw is not None else comp_scores.technical
+            h_fund_raw = horizon_fund_scores.get(horizon)
+            h_fund_score = float(h_fund_raw) if h_fund_raw is not None else comp_scores.fundamental
             horizon_comp_scores = ComponentScores(
-                fundamental=comp_scores.fundamental,
+                fundamental=h_fund_score,
                 technical=h_tech_score,
                 sentiment=comp_scores.sentiment,
+                fundamental_has_data=comp_scores.fundamental_has_data,
+                technical_has_data=comp_scores.technical_has_data,
+                sentiment_has_data=comp_scores.sentiment_has_data,
+                fundamental_confidence=comp_scores.fundamental_confidence,
+                technical_confidence=comp_scores.technical_confidence,
+                sentiment_confidence=comp_scores.sentiment_confidence,
             )
-            composite = compute_weighted_score(horizon, horizon_comp_scores)
-            rating = derive_rating(composite)
+            evaluated = evaluate_horizon_recommendation(
+                horizon,
+                horizon_comp_scores,
+                risk_flags=combined_risk_codes,
+            )
             tech_reason = horizon_tech_summaries.get(horizon) or technical.get("summary", "")
+            fund_reason = horizon_fund_summaries.get(horizon) or fundamental.get("summary", "")
             if horizon == "short":
                 reasons = [tech_reason, sentiment.get("summary", "")]
             elif horizon == "medium":
-                reasons = [fundamental.get("summary", ""), tech_reason, sentiment.get("summary", "")]
+                reasons = [fund_reason, tech_reason, sentiment.get("summary", "")]
             else:  # long
-                reasons = [fundamental.get("summary", ""), tech_reason]
+                reasons = [fund_reason, tech_reason]
             # Filter empties
             reasons = [r for r in reasons if r]
             horizons[horizon] = RecommendationDetail(
                 horizon=horizon,
-                rating=rating,
-                score=round(composite, 2),
+                rating=evaluated["rating"],
+                score=evaluated["score"],
                 reasons=reasons,
+                confidence=evaluated["confidence"],
+                effective_weights=evaluated["effective_weights"],
+                risk_flags=evaluated["risk_flags"],
+                guardrail=evaluated["guardrail"],
             )
 
         report = RecommendationReport(
@@ -399,6 +460,12 @@ class StockAnalysisUseCase:
             if company_profile.get(profile_key):
                 quote_payload[profile_key] = company_profile[profile_key]
 
+        fundamental_report_dict = (
+            fundamental.get("fundamental_report")
+            if isinstance(fundamental, dict) and isinstance(fundamental.get("fundamental_report"), dict)
+            else None
+        )
+
         # Presentation dict (still used by existing formatting service)
         presentation = {
             "ticker": symbol,
@@ -406,6 +473,7 @@ class StockAnalysisUseCase:
             "quote": quote_payload,
             "company_profile": company_profile,
             "recommendation_report": self._serialize_report(report),
+            "fundamental_report": fundamental_report_dict,
             "technical_report": tech_report_dict,
             "technical_brief": tech_brief_dict,
             "legacy_components": {

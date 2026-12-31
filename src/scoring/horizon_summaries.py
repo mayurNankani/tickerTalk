@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from core.analysis.recommendation_engine import derive_rating
+from core.analysis.recommendation_engine import (
+    derive_rating,
+    has_horizon_data as _engine_has_horizon_data,
+)
 from src.scoring.constants import (
     FUNDAMENTALS_MISSING,
     NOT_ENOUGH_DATA,
@@ -26,8 +29,11 @@ def horizon_label(score: float) -> str:
 
 
 def has_horizon_data(horizon: str, fundamental: Dict[str, Any], technical: Dict[str, Any]) -> bool:
-    components = {"fundamental": fundamental, "technical": technical}
-    return components[_HORIZON_REQUIRES[horizon][0]].get("has_data", True)
+    return _engine_has_horizon_data(
+        horizon,
+        fundamental_has_data=bool((fundamental or {}).get("has_data", True)),
+        technical_has_data=bool((technical or {}).get("has_data", True)),
+    )
 
 
 def _reason_items(summary: str) -> list[str]:

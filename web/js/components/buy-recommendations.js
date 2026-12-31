@@ -4,7 +4,7 @@
  */
 window.registerBuyRecommendationsComponent = function registerBuyRecommendationsComponent() {
 
-const BUY_RECS_CACHE_KEY = 'tickertalk_buy_recs_v3';
+const BUY_RECS_CACHE_KEY = 'tickertalk_buy_recs_v4';
 const BUY_RECS_CACHE_MAX_AGE_MS = 30 * 60 * 1000;
 const BUY_RECS_STALE_REFRESH_MS = 15 * 60 * 1000;
 const WARMING_POLL_DELAY_MS = 3000;
@@ -176,7 +176,9 @@ Alpine.data('buyRecommendations', () => ({
 
     syncSelectedPick() {
         if (!this.selectedPick) return;
-        const pool = this.selectedPick.rating === 'sell' ? this.activeSellItems : this.activeItems;
+        const pool = this.selectedPick.rating === 'sell'
+            ? this.activeSellItems
+            : (this.selectedPick.rating === 'watchlist' ? this.activeWatchlistItems : this.activeItems);
         const match = pool.find(
             (item) => item && item.symbol === this.selectedPick.symbol
         );
@@ -308,39 +310,49 @@ Alpine.data('buyRecommendations', () => ({
         const config = HORIZON_WEIGHT_CONFIG[horizon] || HORIZON_WEIGHT_CONFIG.short;
         const sub = (item && item.sub_scores) || {};
         const details = (item && item.score_details) || {};
+        const effWeights = (item && item.effective_weights) || null;
 
-        const components = config.map((cfg) => {
-            const rawScore = sub[cfg.key];
-            const hasScore = typeof rawScore === 'number' && !Number.isNaN(rawScore);
-            const isNeutralFallback = !hasScore;
-            const score = hasScore ? Math.max(0, Math.min(100, rawScore)) : 50;
-            const weightPct = Math.round(cfg.weight * 100);
-            const contribution = +(score * cfg.weight).toFixed(1);
-            const rawSummary = typeof details[cfg.detailKey] === 'string'
-                ? details[cfg.detailKey].trim()
-                : '';
-            const summary = rawSummary || (
-                isNeutralFallback && cfg.key === 'sentiment'
-                    ? 'Neutral default (50) — no recent news sentiment'
-                    : ''
-            );
+        const components = config
+            .map((cfg) => {
+                const rawScore = sub[cfg.key];
+                const hasScore = typeof rawScore === 'number' && !Number.isNaN(rawScore);
+                const effW = effWeights && typeof effWeights[cfg.key] === 'number'
+                    ? effWeights[cfg.key]
+                    : (effWeights ? 0 : cfg.weight);
+                const isRenormalizedOut = Boolean(effWeights && effW === 0 && cfg.key === 'sentiment');
+                const isNeutralFallback = !hasScore && !isRenormalizedOut;
+                const score = hasScore ? Math.max(0, Math.min(100, rawScore)) : 50;
+                const weightPct = Math.round(effW * 100);
+                const contribution = +(score * effW).toFixed(1);
+                const rawSummary = typeof details[cfg.detailKey] === 'string'
+                    ? details[cfg.detailKey].trim()
+                    : '';
+                const summary = rawSummary || (
+                    isRenormalizedOut
+                        ? 'Sentiment unavailable — weight re-normalized across active factors'
+                        : (isNeutralFallback && cfg.key === 'sentiment'
+                            ? 'Neutral default (50) — no recent news sentiment'
+                            : '')
+                );
 
-            return {
-                key: cfg.key,
-                label: cfg.label,
-                score,
-                weightPct,
-                contribution,
-                summary,
-                isNeutralFallback,
-            };
-        });
+                return {
+                    key: cfg.key,
+                    label: cfg.label,
+                    score,
+                    weightPct,
+                    contribution,
+                    summary,
+                    isNeutralFallback: isNeutralFallback || isRenormalizedOut,
+                    isRenormalizedOut,
+                };
+            });
 
-        const totalContribution = components.reduce((acc, comp) => acc + comp.contribution, 0);
+        const activeComps = components.filter((c) => c.weightPct > 0);
+        const totalContribution = activeComps.reduce((acc, comp) => acc + comp.contribution, 0);
         const compositeScore = typeof item.score === 'number' && !Number.isNaN(item.score)
             ? item.score
             : totalContribution;
-        const formulaParts = components.map(
+        const formulaParts = activeComps.map(
             (comp) => `${comp.score} × ${comp.weightPct}% (${comp.contribution.toFixed(1)})`
         );
         const formulaText = `${formulaParts.join(' + ')} = ${compositeScore.toFixed(1)}`;
@@ -351,6 +363,9 @@ Alpine.data('buyRecommendations', () => ({
             formulaText,
             thresholdText: RATING_THRESHOLD_TEXT,
             hasAnySummary,
+            guardrail: item.guardrail || null,
+            confidenceTier: item.confidence_tier || null,
+            confidence: typeof item.confidence === 'number' ? Math.round(item.confidence) : null,
         };
     },
 
@@ -382,6 +397,31 @@ Alpine.data('buyRecommendations', () => ({
     get activeSellItems() {
         if (!this.data || !this.data.sell_horizons) return [];
         return this.data.sell_horizons[this.activeSellHorizon] || [];
+    },
+
+    get activeWatchlistItems() {
+        if (!this.data || !this.data.watchlist_horizons) return [];
+        return this.data.watchlist_horizons[this.activeHorizon] || [];
+    },
+
+    get marketRegime() {
+        if (!this.data || !this.data.market_regime) return null;
+        return this.data.market_regime;
+    },
+
+    get marketRegimeSummary() {
+        const reg = this.marketRegime;
+        if (!reg) return '';
+        const bits = [];
+        if (typeof reg.vix_level === 'number') {
+            bits.push(`VIX ${reg.vix_level.toFixed(1)}`);
+        }
+        if (reg.spy_above_sma200 === true) {
+            bits.push('SPY > 200D SMA');
+        } else if (reg.spy_above_sma200 === false) {
+            bits.push('SPY < 200D SMA');
+        }
+        return bits.join(' · ');
     },
 
     get activeTabMeta() {

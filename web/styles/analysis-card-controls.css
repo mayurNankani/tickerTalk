@@ -834,3 +834,86 @@
             from { opacity: 0.35; transform: translateY(3px); }
             to { opacity: 1; transform: translateY(0); }
         }
+
+        /* === INDIVIDUAL CARD HORIZON SCORE, CONFIDENCE & GUARDRAIL STRIP === */
+        .horizon-btn-score {
+            margin-left: auto;
+            font-size: 0.71rem;
+            font-weight: 700;
+            color: var(--text-2);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .horizon-btn-conf {
+            font-size: 0.65rem;
+            font-weight: 600;
+            padding: 0.08rem 0.36rem;
+            border-radius: var(--radius-full);
+            border: 1px solid var(--border);
+            background: var(--surface-3);
+            color: var(--text-3);
+        }
+
+        .horizon-btn-conf.conf-high,
+        .horizon-panel-conf.conf-high {
+            color: #10b981;
+            border-color: rgba(16, 185, 129, 0.32);
+            background: rgba(16, 185, 129, 0.1);
+        }
+
+        .horizon-btn-conf.conf-mod,
+        .horizon-panel-conf.conf-mod {
+            color: #f59e0b;
+            border-color: rgba(245, 158, 11, 0.32);
+            background: rgba(245, 158, 11, 0.1);
+        }
+
+        .horizon-btn-conf.conf-low,
+        .horizon-panel-conf.conf-low {
+            color: #ef4444;
+            border-color: rgba(239, 68, 68, 0.32);
+            background: rgba(239, 68, 68, 0.1);
+        }
+
+        .horizon-score-strip {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.45rem 0.65rem;
+            padding: 0.42rem 0.65rem;
+            margin-bottom: 0.5rem;
+            border-radius: var(--radius-sm);
+            background: var(--surface-2);
+            border: 1px solid var(--border);
+            font-size: 0.74rem;
+        }
+
+        .horizon-panel-score {
+            font-weight: 700;
+            color: var(--text-1);
+            font-variant-numeric: tabular-nums;
+        }
+
+        .horizon-panel-formula {
+            color: var(--text-3);
+        }
+
+        .horizon-panel-conf {
+            margin-left: auto;
+            font-size: 0.69rem;
+            font-weight: 600;
+            padding: 0.1rem 0.42rem;
+            border-radius: var(--radius-full);
+            border: 1px solid var(--border);
+        }
+
+        .horizon-guardrail-note {
+            margin-bottom: 0.5rem;
+            padding: 0.35rem 0.6rem;
+            border-radius: var(--radius-sm);
+            background: rgba(245, 158, 11, 0.12);
+            border: 1px solid rgba(245, 158, 11, 0.32);
+            color: #fbbf24;
+            font-size: 0.75rem;
+            font-weight: 600;
+        }

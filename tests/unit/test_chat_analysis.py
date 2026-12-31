@@ -48,12 +48,12 @@ def _technical(data):
     return _agent().get_technical_recommendation(data)
 
 
-def _component(score=60, summary="margins are stable", has_data=True):
+def _component(score=60, summary="margins are stable", has_data=True, confidence=100):
     return {
         "label": "BUY",
         "summary": summary,
         "score": score,
-        "confidence": 50,
+        "confidence": confidence,
         "has_data": has_data,
     }
 
@@ -107,7 +107,7 @@ def _service_analysis(fundamental, technical, sentiment):
 # ---------------------------------------------------------------- debt-to-equity
 
 
-@pytest.mark.parametrize("raw, ratio, score", [(18.74, 0.1874, 100.0), (152.4, 1.524, 59.6)])
+@pytest.mark.parametrize("raw, ratio, score", [(18.74, 0.1874, 89.0), (152.4, 1.524, 40.9)])
 def test_debt_to_equity_is_converted_from_percent_once(raw, ratio, score):
     metrics = FundamentalAnalysis()._extract_metrics({"debtToEquity": raw})
     assert metrics["debt_to_equity"] == pytest.approx(ratio)
@@ -124,7 +124,7 @@ def test_unusable_debt_to_equity_is_excluded(raw):
 
 
 def test_debt_to_equity_displays_as_multiple():
-    assert "Low debt-to-equity (0.19x)" in _fundamental({"debt_to_equity": 0.1874})["summary"]
+    assert "0.2x D/E" in _fundamental({"debt_to_equity": 0.1874})["summary"]
     agent = _agent()
     agent.fundamental_analyzer = MagicMock()
     agent.fundamental_analyzer.analyze.return_value = {"debt_to_equity": 0.1874}
@@ -348,7 +348,7 @@ def test_components_that_raise_are_marked_without_leaking_errors():
 @pytest.mark.parametrize(
     "has_fundamental, has_technical, unrated",
     [
-        (True, False, {"short"}),
+        (True, False, {"short", "medium"}),
         (False, True, {"medium", "long"}),
         (False, False, {"short", "medium", "long"}),
     ],
@@ -393,7 +393,7 @@ def test_na_fundamental_summary_is_shown_under_fundamental_heading():
 
 def test_missing_technical_note_survives_reason_filters():
     summaries = build_horizon_summaries(_component(), _technical({}), _component())
-    assert f"Technical: {TECHNICALS_MISSING}" in summaries["medium"]
+    assert NOT_ENOUGH_DATA in summaries["medium"]
     assert f"Technical: {TECHNICALS_MISSING}" in summaries["long"]
 
 

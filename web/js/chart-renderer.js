@@ -125,6 +125,26 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
             : [];
         const hasOverlays = overlayDatasets.length > 0;
 
+        const isSparseSeries = dates.length > 0 && dates.length <= 26;
+        let areaFill = color + '22';
+        try {
+            if (ctx && typeof ctx.createLinearGradient === 'function') {
+                const grad = ctx.createLinearGradient(0, 0, 0, canvasEl.height || 360);
+                if (trendPositive) {
+                    grad.addColorStop(0, isDark ? 'rgba(16, 185, 129, 0.28)' : 'rgba(16, 185, 129, 0.22)');
+                    grad.addColorStop(0.75, isDark ? 'rgba(16, 185, 129, 0.06)' : 'rgba(16, 185, 129, 0.04)');
+                    grad.addColorStop(1, 'rgba(16, 185, 129, 0.0)');
+                } else {
+                    grad.addColorStop(0, isDark ? 'rgba(239, 68, 68, 0.28)' : 'rgba(239, 68, 68, 0.22)');
+                    grad.addColorStop(0.75, isDark ? 'rgba(239, 68, 68, 0.06)' : 'rgba(239, 68, 68, 0.04)');
+                    grad.addColorStop(1, 'rgba(239, 68, 68, 0.0)');
+                }
+                areaFill = grad;
+            }
+        } catch (e) {
+            areaFill = color + '22';
+        }
+
         const datasets = [{
             type: 'line',
             label: (hasOverlays || hasVolume) ? 'Price' : '',
@@ -133,24 +153,32 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
             yAxisID: 'y',
             order: 1,
             borderColor: color,
-            backgroundColor: color + '18',
-            borderWidth: 2,
+            backgroundColor: areaFill,
+            borderWidth: isSparseSeries ? 2.4 : 2,
             fill: true,
-            tension: 0.4,
-            pointRadius: period === '1d' ? 2 : 0,
+            tension: isSparseSeries ? 0.22 : 0.35,
+            pointRadius: period === '1d' ? 2 : (isSparseSeries ? 2.5 : 0),
+            pointBackgroundColor: color,
+            pointBorderColor: isDark ? '#1a1d27' : '#ffffff',
+            pointBorderWidth: isSparseSeries ? 1 : 0,
             pointHoverRadius: 5
         }];
 
         if (hasVolume) {
-            const upBarColor = isDark ? 'rgba(16, 185, 129, 0.34)' : 'rgba(16, 185, 129, 0.28)';
-            const downBarColor = isDark ? 'rgba(239, 68, 68, 0.34)' : 'rgba(239, 68, 68, 0.28)';
-            const volumeColors = resolvedVolumes.map((_, idx) => {
+            const upBarColor = isDark ? 'rgba(16, 185, 129, 0.36)' : 'rgba(16, 185, 129, 0.30)';
+            const downBarColor = isDark ? 'rgba(239, 68, 68, 0.36)' : 'rgba(239, 68, 68, 0.30)';
+            const upHoverColor = isDark ? 'rgba(16, 185, 129, 0.68)' : 'rgba(16, 185, 129, 0.62)';
+            const downHoverColor = isDark ? 'rgba(239, 68, 68, 0.68)' : 'rgba(239, 68, 68, 0.62)';
+            const volumeColors = [];
+            const volumeHoverColors = [];
+            resolvedVolumes.forEach((_, idx) => {
                 const curr = Number(prices[idx]);
                 const prev = idx > 0 ? Number(prices[idx - 1]) : NaN;
-                if (Number.isFinite(curr) && Number.isFinite(prev)) {
-                    return curr >= prev ? upBarColor : downBarColor;
-                }
-                return trendPositive ? upBarColor : downBarColor;
+                const isUp = (Number.isFinite(curr) && Number.isFinite(prev))
+                    ? curr >= prev
+                    : trendPositive;
+                volumeColors.push(isUp ? upBarColor : downBarColor);
+                volumeHoverColors.push(isUp ? upHoverColor : downHoverColor);
             });
             datasets.push({
                 type: 'bar',
@@ -159,12 +187,13 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
                 yAxisID: 'yVolume',
                 isVolumeBar: true,
                 backgroundColor: volumeColors,
+                hoverBackgroundColor: volumeHoverColors,
                 borderColor: volumeColors,
                 borderWidth: 0,
-                borderRadius: 2,
-                barPercentage: 0.78,
-                categoryPercentage: 0.88,
-                maxBarThickness: 18,
+                borderRadius: 3,
+                barPercentage: isSparseSeries ? 0.82 : 0.78,
+                categoryPercentage: isSparseSeries ? 0.90 : 0.88,
+                maxBarThickness: isSparseSeries ? 32 : 18,
                 order: 2
             });
         }
@@ -186,7 +215,7 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
             const minPrice = Math.min(...validPrices);
             const maxPrice = Math.max(...validPrices);
             const range = maxPrice - minPrice;
-            const bottomPad = range > 0 ? range * 0.30 : Math.max(Math.abs(minPrice) * 0.01, 0.5);
+            const bottomPad = range > 0 ? range * 0.22 : Math.max(Math.abs(minPrice) * 0.01, 0.5);
             const topPad = range > 0 ? range * 0.06 : Math.max(Math.abs(maxPrice) * 0.005, 0.25);
             yScaleConfig.suggestedMin = Math.max(0, minPrice - bottomPad);
             yScaleConfig.suggestedMax = maxPrice + topPad;
@@ -305,7 +334,7 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
                 display: false,
                 beginAtZero: true,
                 min: 0,
-                max: maxVolume * 4.4,
+                max: maxVolume * (isSparseSeries ? 3.6 : 4.2),
                 grid: { display: false }
             };
         }
@@ -356,7 +385,6 @@ function renderChart(chartId, dates, prices, period, attempt = 0, volumes = null
                     tooltip: {
                         mode: 'index',
                         intersect: false,
-                        filter: (tooltipItem) => !(tooltipItem && tooltipItem.dataset && tooltipItem.dataset.isVolumeBar),
                         backgroundColor: isDark ? 'rgba(26,29,39,0.96)' : 'rgba(255,255,255,0.98)',
                         titleColor: isDark ? '#f8fafc' : '#0f172a',
                         bodyColor: isDark ? '#e2e8f0' : '#334155',
