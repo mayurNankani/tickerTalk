@@ -37,6 +37,14 @@ class MinuteBar:
     low: float
     volume: float
     trade_value: float
+    open: float | None = None
+    high: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.open is None:
+            object.__setattr__(self, "open", self.close)
+        if self.high is None:
+            object.__setattr__(self, "high", self.close)
 
 
 @dataclass(frozen=True)
@@ -85,7 +93,9 @@ def session_bars(
             minute = to_market_time(row["timestamp"])
             close = float(row["close"])
             volume = float(row["volume"])
-            low = float(row.get("low", close))
+            low = float(row["low"] if row.get("low") is not None else close)
+            open_price = float(row["open"] if row.get("open") is not None else close)
+            high = float(row["high"] if row.get("high") is not None else close)
             trade_value = float(row.get("trade_value") or close * volume)
         except (KeyError, TypeError, ValueError):
             continue
@@ -93,11 +103,13 @@ def session_bars(
             continue
         if not (session.open_at <= minute < session.close_at and minute <= up_to):
             continue
-        if not all(math.isfinite(value) for value in (close, volume, low, trade_value)):
+        if not all(
+            math.isfinite(value) for value in (close, volume, low, open_price, high, trade_value)
+        ):
             continue
-        if close <= 0 or low <= 0 or volume < 0 or trade_value < 0:
+        if close <= 0 or low <= 0 or open_price <= 0 or high <= 0 or volume < 0 or trade_value < 0:
             continue
-        bar = MinuteBar(minute, close, low, volume, trade_value)
+        bar = MinuteBar(minute, close, low, volume, trade_value, open=open_price, high=high)
         if minute in found and found[minute] != bar:
             conflicted.add(minute)
         found[minute] = bar

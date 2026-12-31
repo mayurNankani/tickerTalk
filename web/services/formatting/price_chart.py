@@ -311,8 +311,9 @@ class FormattingChartMixin:
         levels_btn_html = (
             f'<button type="button" class="levels-toggle-btn" data-action="toggle-levels" '
             f'data-chart-id="{chart_id}" aria-pressed="false" '
-            f'title="Toggle technical reference levels (support, resistance, invalidation, moving averages)">'
-            "Levels"
+            f'aria-haspopup="true" aria-expanded="false" '
+            f'title="Select chart indicators (levels &amp; moving averages)">'
+            "Indicators ▾"
             "</button>"
             if chart_levels
             else ""

@@ -48,7 +48,10 @@ def init_stock_routes(agent_service: AgentService, **_kwargs):
                 'aria-current="page"' if is_paper_page else '',
                 1,
             )
-            return Response(content, mimetype='text/html')
+            response = Response(content, mimetype='text/html')
+            response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+            response.headers['Pragma'] = 'no-cache'
+            return response
         except Exception as e:
             return f"Error loading page: {e}", 500
 

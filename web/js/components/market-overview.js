@@ -40,8 +40,17 @@ Alpine.data('marketOverview', () => ({
     loading: false,
     refreshInterval: null,
     activeMarketSection: null,
+    displayedMarketSection: null,
+    _onHomeDrawerOpen: null,
     
     async init() {
+        this._onHomeDrawerOpen = (e) => {
+            if (e && e.detail && e.detail.source !== 'market') {
+                this.activeMarketSection = null;
+            }
+        };
+        window.addEventListener('home-drawer-open', this._onHomeDrawerOpen);
+
         // Hydrate immediately from localStorage so the Live Session Summary
         // renders on frame 1 without a blank pause, then refresh in background.
         const cached = readCachedMarketOverview();
@@ -57,8 +66,14 @@ Alpine.data('marketOverview', () => ({
         
         // Cleanup on unmount
         this.$watch('$el', (value) => {
-            if (!value && this.refreshInterval) {
-                clearInterval(this.refreshInterval);
+            if (!value) {
+                if (this.refreshInterval) {
+                    clearInterval(this.refreshInterval);
+                }
+                if (this._onHomeDrawerOpen) {
+                    window.removeEventListener('home-drawer-open', this._onHomeDrawerOpen);
+                    this._onHomeDrawerOpen = null;
+                }
             }
         });
     },
@@ -101,54 +116,32 @@ Alpine.data('marketOverview', () => ({
         }
     },
 
+    scrollDrawerIntoView(target, delayMs = 280) {
+        this.$nextTick(() => {
+            if (typeof window.scrollRevealIntoView === 'function') {
+                window.scrollRevealIntoView(target, { delayMs });
+            }
+        });
+    },
+
     toggleSection(section) {
         if (!this.getSectionItems(section).length) {
             return;
         }
-        // Lock the document scroll during the DOM changes to eliminate any
-        // visual jump. This uses the common "body position:fixed" trick:
-        // capture the current scroll, fix body position, perform the toggle,
-        // then restore the scroll and body positioning after the transition.
-        const prevScroll = window.scrollY || window.pageYOffset || 0;
-        const prevActive = document.activeElement;
-        const prevBodyPosition = document.body.style.position || '';
-        const prevBodyTop = document.body.style.top || '';
-        const prevBodyWidth = document.body.style.width || '';
-
-        try {
-            document.body.classList.add('scroll-locked');
-            document.body.style.position = 'fixed';
-            document.body.style.left = '0';
-            document.body.style.top = `-${prevScroll}px`;
-            document.body.style.width = '100%';
-        } catch (e) {
-            // ignore
+        const nextSection = this.activeMarketSection === section ? null : section;
+        if (nextSection) {
+            this.displayedMarketSection = nextSection;
+            this.activeMarketSection = nextSection;
+            window.dispatchEvent(new CustomEvent('home-drawer-open', { detail: { source: 'market' } }));
+            this.scrollDrawerIntoView('#marketSelectedDrawer', 280);
+        } else {
+            this.activeMarketSection = null;
         }
-
-        this.activeMarketSection = this.activeMarketSection === section ? null : section;
-
-        const restoreDelay = 400; // match Alpine collapse timing
-        setTimeout(() => {
-            try {
-                document.body.classList.remove('scroll-locked');
-                document.body.style.position = prevBodyPosition;
-                document.body.style.left = '';
-                document.body.style.top = prevBodyTop;
-                document.body.style.width = prevBodyWidth;
-                window.scrollTo({ top: prevScroll, behavior: 'auto' });
-                if (prevActive && typeof prevActive.focus === 'function') {
-                    prevActive.focus({ preventScroll: true });
-                }
-            } catch (e) {
-                // ignore
-            }
-        }, restoreDelay);
     },
 
     closeOverlay() {
-        // Preserve API for buttons that call closeOverlay — simply collapse
+        // Preserve API for buttons that call closeOverlay — simply collapse smoothly
         this.activeMarketSection = null;
-        try { document.body.classList.remove('scroll-locked'); } catch (e) {}
     },
 
     isSectionActive(section) {
@@ -156,7 +149,7 @@ Alpine.data('marketOverview', () => ({
     },
 
     get activeSectionItems() {
-        return this.getSectionItems(this.activeMarketSection);
+        return this.getSectionItems(this.displayedMarketSection);
     },
 
     get activeSectionLabel() {
@@ -166,11 +159,11 @@ Alpine.data('marketOverview', () => ({
             movers: 'Top Movers',
             losers: 'Top Losers'
         };
-        return labels[this.activeMarketSection] || '';
+        return labels[this.displayedMarketSection] || '';
     },
 
     get activeSectionShowVolume() {
-        return this.activeMarketSection === 'most_active';
+        return this.displayedMarketSection === 'most_active';
     },
     
     get hasData() {
@@ -222,6 +215,10 @@ Alpine.data('marketOverview', () => ({
             marketOpen,
             trendPositive,
             trendLabel,
+            headline: `The market is trading ${trendLabel}${marketOpen ? ' right now.' : ' today.'}`,
+            updatedLabel: this.data.timestamp
+                ? `Updated ${formatBrowserLocalTimestamp(this.data.timestamp)}`
+                : '',
             indices,
             leadingMover,
             leadingLoser,

@@ -45,9 +45,7 @@ def main() -> int:
                 PaperTradingEngine(
                     profile_repo,
                     shadow_rankers=shadow_rankers,
-                    min_return_30m=profile.min_return_30m,
-                    strategy_version=profile.strategy_version,
-                    momentum_only_version=profile.momentum_only_version,
+                    profile=profile,
                 )
             )
     except PaperTradingError as exc:

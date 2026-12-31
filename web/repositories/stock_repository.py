@@ -230,6 +230,57 @@ class StockRepository(IStockRepository):
             market_news_cache.set(key, headlines)
         return headlines
     
+    _INTRADAY_PERIODS = ('5m', '15m', '1h', '1d', '5d')
+
+    _SMA_WINDOWS = ((5, "sma5"), (14, "sma14"), (20, "sma20"), (50, "sma50"), (200, "sma200"))
+
+    @classmethod
+    def _compute_rolling_sma_series(
+        cls,
+        dates: List[str],
+        raw_closes: List[float],
+        warmup_candles: Optional[List[Any]] = None,
+    ) -> Dict[str, List[Optional[float]]]:
+        """Compute rolling 5/14/20/50/200-day SMAs aligned 1-to-1 with `dates`."""
+        if not dates:
+            return {key: [] for _, key in cls._SMA_WINDOWS}
+
+        daily_closes: Dict[str, float] = {}
+        for candle in warmup_candles or []:
+            try:
+                close = float(candle.close)
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(close):
+                continue
+            ts = getattr(candle, "timestamp", None)
+            if ts is None:
+                continue
+            daily_closes[ts.strftime("%Y-%m-%d")] = close
+
+        for d, close in zip(dates, raw_closes):
+            daily_closes[d] = close
+
+        sorted_dates = sorted(daily_closes.keys())
+        closes = [daily_closes[d] for d in sorted_dates]
+
+        sma_by_date: Dict[str, Dict[str, Optional[float]]] = {
+            key: {} for _, key in cls._SMA_WINDOWS
+        }
+        for idx, d in enumerate(sorted_dates):
+            for window, key in cls._SMA_WINDOWS:
+                if idx + 1 >= window:
+                    sma_by_date[key][d] = round(
+                        sum(closes[idx - window + 1 : idx + 1]) / float(window), 2
+                    )
+                else:
+                    sma_by_date[key][d] = None
+
+        return {
+            key: [sma_by_date[key].get(d) for d in dates]
+            for _, key in cls._SMA_WINDOWS
+        }
+
     def get_price_history(self, ticker: str, period: str = '1d') -> Dict[str, List]:
         """Fetch historical price and volume data (adapter-backed, cached)."""
         key = f"history:{ticker}:{period}"
@@ -237,8 +288,10 @@ class StockRepository(IStockRepository):
         if cached is not None:
             return cached
         history = self.market_data.get_price_history(ticker, period)
+        is_intraday = period in self._INTRADAY_PERIODS
         dates = []
         prices = []
+        raw_closes = []
         volumes = []
         for candle in history.candles:
             try:
@@ -249,10 +302,11 @@ class StockRepository(IStockRepository):
                 continue
 
             # Include time component for intraday periods.
-            if period in ('5m', '15m', '1h', '1d', '5d'):
+            if is_intraday:
                 dates.append(candle.timestamp.strftime('%Y-%m-%d %H:%M'))
             else:
                 dates.append(candle.timestamp.strftime('%Y-%m-%d'))
+            raw_closes.append(close)
             prices.append(round(close, 2))
 
             raw_vol = getattr(candle, 'volume', None)
@@ -266,7 +320,19 @@ class StockRepository(IStockRepository):
                     vol_val = None
             volumes.append(vol_val)
 
-        result = {"dates": dates, "prices": prices, "volumes": volumes}
+        result: Dict[str, List] = {"dates": dates, "prices": prices, "volumes": volumes}
+        if not is_intraday:
+            warmup_candles: List[Any] = []
+            if period != "2y":
+                try:
+                    warmup = self.get_daily_candles(ticker, period="2y")
+                    warmup_candles = list(getattr(warmup, "candles", []) or [])
+                except Exception:
+                    warmup_candles = []
+            sma_series = self._compute_rolling_sma_series(dates, raw_closes, warmup_candles)
+            for _, key in self._SMA_WINDOWS:
+                result[key] = sma_series[key]
+
         history_cache.set(key, result)
         return result
 

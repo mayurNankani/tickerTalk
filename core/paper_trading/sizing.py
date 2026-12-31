@@ -21,20 +21,24 @@ class SizingResult:
     block_code: str | None = None
 
 
-def stop_fraction(volatility: float) -> float:
+def stop_fraction(
+    volatility: float,
+    *,
+    multiple: float = c.STOP_VOLATILITY_MULTIPLE,
+    horizon_minutes: int = c.STOP_HORIZON_MINUTES,
+    min_fraction: float = c.STOP_MIN_FRACTION,
+    max_fraction: float = c.STOP_MAX_FRACTION,
+) -> float:
     """Volatility-scaled stop distance below the entry price.
 
-    ``2 * sigma_1m * sqrt(60)`` clamped to [1%, 2.5%]. ``sigma_1m * sqrt(60)`` is a
-    rough one standard deviation move over the 60-minute minimum hold (square-root-of-time
-    scaling is an approximation), so two of them sit outside ordinary noise during the
-    period in which no ordinary exit is possible. The floor avoids stops inside the
-    round-trip cost; the ceiling bounds the loss from one name. Unusable volatility gets
+    ``multiple * sigma_1m * sqrt(horizon_minutes)`` clamped to [min_fraction, max_fraction].
+    Default is ``2 * sigma_1m * sqrt(60)`` clamped to [1%, 2.5%]. Unusable volatility gets
     the widest stop, which gives the smallest position.
     """
     if not math.isfinite(volatility) or volatility < 0:
-        return c.STOP_MAX_FRACTION
-    raw = c.STOP_VOLATILITY_MULTIPLE * volatility * math.sqrt(c.STOP_HORIZON_MINUTES)
-    return min(c.STOP_MAX_FRACTION, max(c.STOP_MIN_FRACTION, raw))
+        return max_fraction
+    raw = multiple * volatility * math.sqrt(horizon_minutes)
+    return min(max_fraction, max(min_fraction, raw))
 
 
 def floor_quantity(quantity: float) -> float:
@@ -70,6 +74,10 @@ def size_position(
     stop_fraction: float,
     current_open_risk: float = 0.0,
     current_sector_exposure: float | None = None,
+    min_stop_fraction: float = c.STOP_MIN_FRACTION,
+    max_stop_fraction: float = c.STOP_MAX_FRACTION,
+    max_position_stop_risk_fraction: float = c.MAX_POSITION_STOP_RISK_FRACTION,
+    max_sector_equity_fraction: float = c.MAX_SECTOR_EQUITY_FRACTION,
 ) -> SizingResult:
     """Size a buy at raw observed ``price``.
 
@@ -77,7 +85,7 @@ def size_position(
     portfolio risk room and sector room. ``current_sector_exposure=None`` means the
     sector is unknown and no sector cap applies.
     """
-    if not c.STOP_MIN_FRACTION <= stop_fraction <= c.STOP_MAX_FRACTION:
+    if not min_stop_fraction <= stop_fraction <= max_stop_fraction:
         raise ValueError("stop_fraction is outside the allowed range.")
     if not all(math.isfinite(value) for value in (price, equity, cash)) or price <= 0:
         return SizingResult(0.0, 0.0, 0.0, stop_fraction, 0.0, "below_minimum_order")
@@ -87,14 +95,14 @@ def size_position(
     equity = max(0.0, equity)
     risk_room = equity * c.MAX_PORTFOLIO_STOP_RISK_FRACTION - current_open_risk
     limits = {
-        "risk_budget": equity * c.MAX_POSITION_STOP_RISK_FRACTION / loss_per_notional,
+        "risk_budget": equity * max_position_stop_risk_fraction / loss_per_notional,
         "position_cap": equity * c.MAX_POSITION_EQUITY_FRACTION,
         "cash": max(0.0, cash) / (1 + c.COMMISSION_RATE),
         "open_risk_limit": max(0.0, risk_room) / loss_per_notional,
     }
     if current_sector_exposure is not None:
         limits["sector_limit"] = max(
-            0.0, equity * c.MAX_SECTOR_EQUITY_FRACTION - current_sector_exposure
+            0.0, equity * max_sector_equity_fraction - current_sector_exposure
         )
     binding = min(limits, key=limits.__getitem__)
     quantity = floor_quantity(limits[binding] / fill_price)

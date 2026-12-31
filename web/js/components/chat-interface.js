@@ -283,16 +283,56 @@ Alpine.data('chatInterface', () => ({
         });
     },
 
-    async analyzeStock(symbol, stockMeta = null) {
+    extractProgressiveAnalysisTicker(message) {
+        const trimmed = String(message || '').trim();
+        if (!trimmed) return null;
+        const match = trimmed.match(
+            /^(?:please\s+)?(?:analy[sz]e|analysis(?:\s+(?:of|for|on))?|full\s+analysis(?:\s+(?:of|for|on))?|run\s+(?:a\s+)?(?:full\s+)?analysis(?:\s+(?:of|for|on))?)\s+(\$?)([A-Za-z]{1,12}(?:[.-][A-Za-z])?)(?:\s+stock)?\s*[?!.]*$/i
+        );
+        if (!match) return null;
+        const hasDollarPrefix = Boolean(match[1]);
+        const candidate = match[2].toUpperCase();
+
+        const companyNameMap = {
+            APPLE: 'AAPL',
+            TESLA: 'TSLA',
+            NVIDIA: 'NVDA',
+            MICROSOFT: 'MSFT',
+            AMAZON: 'AMZN',
+            GOOGLE: 'GOOGL',
+            ALPHABET: 'GOOGL',
+            META: 'META',
+            NETFLIX: 'NFLX'
+        };
+        if (!hasDollarPrefix && Object.prototype.hasOwnProperty.call(companyNameMap, candidate)) {
+            return companyNameMap[candidate];
+        }
+
+        if (!/^[A-Z]{1,5}(?:[.-][A-Z])?$/.test(candidate)) {
+            return null;
+        }
+
+        const nonTickerWords = new Set([
+            'A', 'I', 'IT', 'ME', 'MY', 'US', 'THE', 'THIS', 'THAT', 'THEM',
+            'SOME', 'ANY', 'ALL', 'STOCK', 'NEWS', 'PRICE', 'CHART', 'TODAY',
+            'NOW', 'HERE', 'WHAT', 'WHY', 'HOW', 'WHO'
+        ]);
+        if (!hasDollarPrefix && nonTickerWords.has(candidate)) {
+            return null;
+        }
+        return candidate;
+    },
+
+    async analyzeStock(symbol, stockMeta = null, userMessageOverride = null) {
         const ticker = String(symbol || '').trim().toUpperCase();
         if (!ticker || this.loading) return;
 
         // Fall back to regular sendMessage if progressive helper isn't loaded
         if (typeof window.buildProgressiveAnalysisCardHtml !== 'function') {
-            return this.sendMessage(`Analyze ${ticker}`);
+            return this.sendMessage(userMessageOverride || `Analyze ${ticker}`);
         }
 
-        const userMessage = `Analyze ${ticker}`;
+        const userMessage = (userMessageOverride && String(userMessageOverride).trim()) || `Analyze ${ticker}`;
         this.input = '';
         this.chatHistory.push({ role: 'user', content: userMessage });
         this.persistChatHistory();
@@ -322,9 +362,28 @@ Alpine.data('chatInterface', () => ({
         this.pendingProgressiveId = cardUid;
         this.requestController = new AbortController();
 
-        this.$nextTick(() => {
-            try { if (typeof initAnalysisCards === 'function') initAnalysisCards(); } catch (e) { console.warn('initAnalysisCards failed', e); }
-            this.scrollToBottom();
+        const mountProgressiveCard = () => {
+            try {
+                if (typeof initAnalysisCards === 'function') initAnalysisCards();
+            } catch (e) {
+                console.warn('initAnalysisCards failed', e);
+            }
+        };
+
+        await new Promise((resolve) => {
+            this.$nextTick(() => {
+                mountProgressiveCard();
+                this.scrollToCardTop(cardUid);
+                if (typeof requestAnimationFrame === 'function') {
+                    requestAnimationFrame(() => {
+                        mountProgressiveCard();
+                        this.scrollToCardTop(cardUid);
+                        resolve();
+                    });
+                } else {
+                    resolve();
+                }
+            });
         });
 
         try {
@@ -404,8 +463,13 @@ Alpine.data('chatInterface', () => ({
     },
     
     async sendMessage(message = null) {
-        const userMessage = message || this.input.trim();
+        const userMessage = (message !== null && message !== undefined ? String(message) : this.input).trim();
         if (!userMessage || this.loading) return;
+
+        const progressiveTicker = this.extractProgressiveAnalysisTicker(userMessage);
+        if (progressiveTicker && typeof window.buildProgressiveAnalysisCardHtml === 'function') {
+            return this.analyzeStock(progressiveTicker, null, userMessage);
+        }
         
         // Clear input immediately
         this.input = '';
@@ -448,7 +512,12 @@ Alpine.data('chatInterface', () => ({
             this.loading = false;
             this.requestController = null;
             this.$nextTick(() => {
-                this.scrollToBottom();
+                const lastMsg = this.chatHistory[this.chatHistory.length - 1];
+                if (lastMsg && lastMsg.isAnalysis) {
+                    this.scrollToCardTop();
+                } else {
+                    this.scrollToBottom();
+                }
                 this.$refs.chatInput?.focus();
             });
         }
@@ -553,7 +622,7 @@ Alpine.data('chatInterface', () => ({
             this.$nextTick(() => {
                 try { if (typeof initAnalysisCards === 'function') initAnalysisCards(); } catch (e) { console.warn('initAnalysisCards failed', e); }
                 try { initCollapsibles(); } catch (e) { console.warn('initCollapsibles failed', e); }
-                this.scrollToBottom();
+                this.scrollToCardTop();
             });
         } else if (data.market_pulse_html) {
             this.chatHistory.push({
@@ -606,6 +675,29 @@ Alpine.data('chatInterface', () => ({
         // Let Alpine handle this via x-show
     },
     
+    scrollToCardTop(cardUid = null) {
+        requestAnimationFrame(() => {
+            let targetEl = null;
+            if (cardUid) {
+                targetEl = document.querySelector(`[data-progressive-id="${cardUid}"]`);
+            }
+            if (!targetEl) {
+                const cards = document.querySelectorAll('.analysis-block.stock-card');
+                if (cards && cards.length > 0) {
+                    targetEl = cards[cards.length - 1];
+                }
+            }
+            if (targetEl && typeof targetEl.getBoundingClientRect === 'function') {
+                const rect = targetEl.getBoundingClientRect();
+                const navOffset = 76;
+                const targetTop = Math.max(0, rect.top + (window.scrollY || window.pageYOffset || 0) - navOffset);
+                window.scrollTo({ top: targetTop, behavior: 'smooth' });
+            } else {
+                this.scrollToBottom();
+            }
+        });
+    },
+
     scrollToBottom() {
         requestAnimationFrame(() => {
             window.scrollTo({

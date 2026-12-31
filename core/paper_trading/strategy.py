@@ -58,6 +58,7 @@ from core.paper_trading.features import (
 from core.paper_trading.flags import Flag, flag, ordered_flags
 
 from core.paper_trading.models import EntryOrder, PortfolioState, Position
+from core.paper_trading.profiles import TradingProfile
 from core.paper_trading.ranking import Ranked, Ranker, RuleRanker, rank
 from core.paper_trading.sizing import (
     SizingResult,
@@ -157,6 +158,8 @@ def _size(
     sector: str | None,
     portfolio: PortfolioState,
     pending: Sequence[EntryOrder],
+    *,
+    profile: TradingProfile | None = None,
 ) -> SizingResult:
     pending = tuple(pending)
     reserved = sum(item.notional for item in pending) * (1 + c.COMMISSION_RATE)
@@ -169,6 +172,16 @@ def _size(
         current_sector_exposure=(
             sector_exposure(sector, portfolio.positions, pending) if _known(sector) else None
         ),
+        min_stop_fraction=profile.stop_min_fraction if profile else c.STOP_MIN_FRACTION,
+        max_stop_fraction=profile.stop_max_fraction if profile else c.STOP_MAX_FRACTION,
+        max_position_stop_risk_fraction=(
+            profile.max_position_stop_risk_fraction
+            if profile
+            else c.MAX_POSITION_STOP_RISK_FRACTION
+        ),
+        max_sector_equity_fraction=(
+            profile.max_sector_equity_fraction if profile else c.MAX_SECTOR_EQUITY_FRACTION
+        ),
     )
 
 
@@ -176,11 +189,17 @@ def _known(sector: str | None) -> bool:
     return bool(sector) and sector.strip().lower() != "unknown"
 
 
-def _limit_codes(portfolio: PortfolioState, pending: Sequence[EntryOrder]) -> list[str]:
+def _limit_codes(
+    portfolio: PortfolioState,
+    pending: Sequence[EntryOrder],
+    *,
+    max_entries: int = c.MAX_NEW_ENTRIES_PER_DAY,
+    max_positions: int = c.MAX_POSITIONS,
+) -> list[str]:
     codes = []
-    if portfolio.entries_today + len(pending) >= c.MAX_NEW_ENTRIES_PER_DAY:
+    if portfolio.entries_today + len(pending) >= max_entries:
         codes.append("daily_entry_limit")
-    if len(portfolio.positions) + len(pending) >= c.MAX_POSITIONS:
+    if len(portfolio.positions) + len(pending) >= max_positions:
         codes.append("position_limit")
     return codes
 
@@ -401,6 +420,7 @@ def size_at_fill(
     price: float,
     as_of: str | datetime,
     portfolio: PortfolioState,
+    profile: TradingProfile | None = None,
 ) -> SizingResult:
     """Re-check guardrails and re-size a pending buy at the observed trade price.
 
@@ -410,6 +430,8 @@ def size_at_fill(
     now = to_market_time(as_of)
     decided = floor_minute(order.bar_at) + timedelta(minutes=1)
     others = tuple(item for item in portfolio.pending_entries if item.symbol != order.symbol)
+    max_entries = profile.max_new_entries_per_day if profile else c.MAX_NEW_ENTRIES_PER_DAY
+    max_positions = profile.max_positions if profile else c.MAX_POSITIONS
 
     blocks: list[str] = []
     if not portfolio.automation_enabled:
@@ -423,10 +445,10 @@ def size_at_fill(
         blocks.append("already_held")
     if order.symbol in portfolio.symbols_entered_today:
         blocks.append("already_traded_today")
-    blocks += _limit_codes(portfolio, others)
+    blocks += _limit_codes(portfolio, others, max_entries=max_entries, max_positions=max_positions)
     if blocks:
         return SizingResult(0.0, 0.0, 0.0, order.stop_fraction, 0.0, blocks[0])
-    return _size(price, order.stop_fraction, order.sector, portfolio, others)
+    return _size(price, order.stop_fraction, order.sector, portfolio, others, profile=profile)
 
 
 __all__ = [

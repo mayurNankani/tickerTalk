@@ -8,7 +8,12 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeou
 from datetime import timedelta
 from typing import Any, Dict, List, Optional
 
-from core.analysis.technical import analyze_technical, resolve_sector_etf, to_brief_dict
+from core.analysis.technical import (
+    analyze_technical,
+    reconcile_candles_with_live_price,
+    resolve_sector_etf,
+    to_brief_dict,
+)
 from core.models.price import PriceHistory as DomainPriceHistory
 from models import StockAnalysis
 from src.agent_improved import build_horizon_summaries
@@ -303,16 +308,40 @@ class AnalysisHydratorMixin:
             candles = getattr(hist, "candles", None)
             return list(candles) if isinstance(candles, (list, tuple)) else []
 
+        def _fetch_live_price() -> Optional[float]:
+            try:
+                if hasattr(self.repository, "get_quote"):
+                    quote_resp = self.repository.get_quote(symbol)
+                    if isinstance(quote_resp, dict) and quote_resp.get("status", "ok") == "ok":
+                        qdata = quote_resp.get("data")
+                        if isinstance(qdata, dict):
+                            raw = qdata.get("price")
+                            if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                                val = float(raw)
+                                if math.isfinite(val) and val > 0:
+                                    return val
+                    elif hasattr(quote_resp, "price"):
+                        raw = getattr(quote_resp, "price", None)
+                        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+                            val = float(raw)
+                            if math.isfinite(val) and val > 0:
+                                return val
+            except Exception:
+                return None
+            return None
+
         try:
             target_candles = _fetch_target()
             sector_etf = resolve_sector_etf(sector)
             spy_candles: List[Any] = []
             sector_candles: List[Any] = []
             vix_candles: List[Any] = []
+            live_price: Optional[float] = None
 
             if len(target_candles) >= 50:
                 futures: Dict[str, Any] = {}
-                with ThreadPoolExecutor(max_workers=3) as pool:
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    futures["quote"] = pool.submit(_fetch_live_price)
                     if symbol != "SPY":
                         futures["spy"] = pool.submit(_fetch_bench, "SPY")
                     if sector_etf and sector_etf != symbol:
@@ -323,16 +352,21 @@ class AnalysisHydratorMixin:
                         try:
                             val = fut.result(timeout=4.0)
                         except (FuturesTimeoutError, Exception):
-                            val = []
-                        if key == "spy":
+                            val = None if key == "quote" else []
+                        if key == "quote":
+                            live_price = val
+                        elif key == "spy" and isinstance(val, list):
                             spy_candles = val
-                        elif key == "sector":
+                        elif key == "sector" and isinstance(val, list):
                             sector_candles = val
-                        elif key == "vix":
+                        elif key == "vix" and isinstance(val, list):
                             vix_candles = val
+            elif target_candles:
+                live_price = _fetch_live_price()
 
+            reconciled_candles = reconcile_candles_with_live_price(target_candles, live_price)
             report = analyze_technical(
-                target_candles,
+                reconciled_candles,
                 symbol=symbol,
                 spy_candles=spy_candles or None,
                 sector_candles=sector_candles or None,

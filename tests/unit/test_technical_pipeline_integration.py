@@ -30,7 +30,11 @@ from core.analysis.recommendation_engine import (
     compute_weighted_score,
     derive_rating,
 )
-from core.analysis.technical import analyze_technical, to_brief_dict
+from core.analysis.technical import (
+    analyze_technical,
+    reconcile_candles_with_live_price,
+    to_brief_dict,
+)
 from core.models.company import CompanyIdentity
 from core.models.price import Candle, PriceHistory
 from core.models.quote import StockQuote
@@ -685,3 +689,298 @@ class TestToolExecutorAndAgentServiceTechnicalIntegration:
         if brief["invalidation_level"]:
             assert f"${brief['invalidation_level']['price']:.2f}" in ctx
         assert "never personalized stop-loss" in ctx.lower()
+
+
+# ---------------------------------------------------------------------------
+# 5. Live-price reconciliation with daily candles
+# ---------------------------------------------------------------------------
+
+
+def _make_history_ending_on(
+    symbol: str,
+    end_day: date,
+    *,
+    n: int = 260,
+    start_price: float = 8.5,
+    end_price: float = 20.33,
+) -> PriceHistory:
+    """Build an ascending n-day weekday candle series ending exactly on ``end_day``."""
+    days: list[date] = []
+    cur = end_day
+    while len(days) < n:
+        if cur.weekday() < 5:
+            days.append(cur)
+        cur -= timedelta(days=1)
+    days.reverse()
+
+    candles: list[Candle] = []
+    # Smoothly ramp from start_price to end_price with gentle oscillation for swing highs/lows
+    for idx, day in enumerate(days):
+        frac = idx / max(1, n - 1)
+        base = start_price + (end_price - start_price) * frac
+        # Keep the last bar anchored exactly to end_price
+        if idx == n - 1:
+            close_p = end_price
+            open_p = round(end_price * 0.995, 4)
+        else:
+            wave = 1.0 + 0.03 * math.sin(idx / 6.0)
+            close_p = round(base * wave, 4)
+            open_p = round(close_p * 0.996, 4)
+        hi = round(max(open_p, close_p) * 1.01, 4)
+        lo = round(min(open_p, close_p) * 0.99, 4)
+        candles.append(
+            Candle(
+                timestamp=datetime(day.year, day.month, day.day, 16, 0),
+                open=open_p,
+                high=hi,
+                low=lo,
+                close=close_p,
+                volume=1_500_000,
+            )
+        )
+    return PriceHistory(symbol=symbol, candles=candles)
+
+
+class TestLivePriceTechnicalReconciliation:
+    def test_crash_from_prior_close_reconciles_levels_and_preserves_daily_delta(self):
+        """Regression test for MAAS -40.63% ($20.33 -> $12.07) crash vs stale daily close."""
+        from zoneinfo import ZoneInfo
+
+        today_et = datetime.now(ZoneInfo("America/New_York")).date()
+        prev_day = today_et - timedelta(days=1)
+        while prev_day.weekday() >= 5:
+            prev_day -= timedelta(days=1)
+
+        hist = _make_history_ending_on(
+            "MAAS",
+            prev_day,
+            n=260,
+            start_price=8.50,
+            end_price=20.33,
+        )
+        orig_len = len(hist.candles)
+        orig_last = hist.candles[-1]
+        orig_last_snapshot = (
+            orig_last.timestamp,
+            orig_last.open,
+            orig_last.high,
+            orig_last.low,
+            orig_last.close,
+            orig_last.volume,
+        )
+
+        market_data = MagicMock()
+        market_data.get_quote.return_value = StockQuote(
+            symbol="MAAS", price=12.07, name="MAAS Holdings"
+        )
+
+        repo = MagicMock()
+        repo.get_daily_candles.return_value = hist
+        repo.get_benchmark_candles.return_value = PriceHistory(symbol="SPY", candles=[])
+        repo.get_earnings.return_value = {"status": "ok", "data": {"next_earnings": None}}
+        repo.get_ownership_breakdown.return_value = {}
+        repo.get_insider_transactions.return_value = []
+        repo.get_dividend_history.return_value = []
+        repo.get_peer_comparison.return_value = []
+
+        use_case = _make_use_case(market_data=market_data, repository=repo, symbol="MAAS")
+        presentation = use_case.run("MAAS")
+
+        brief = presentation["technical_brief"]
+        tech_indicators = presentation["legacy_components"]["technical"]["indicators"]
+        quote = presentation["quote"]
+
+        # Technical engine must anchor to live $12.07, not yesterday's $20.33
+        assert brief["close"] == pytest.approx(12.07, abs=1e-4)
+        assert tech_indicators["current_price"] == pytest.approx(12.07, abs=1e-4)
+        assert brief["regime"]["trend"] != "uptrend"
+
+        # Every support must be strictly below $12.07; every resistance strictly above $12.07
+        assert len(brief["supports"]) >= 1
+        assert all(s["price"] < 12.07 for s in brief["supports"])
+        assert all(s["distance_pct"] < 0 for s in brief["supports"])
+
+        assert len(brief["resistances"]) >= 1
+        assert all(r["price"] > 12.07 for r in brief["resistances"])
+        assert all(r["distance_pct"] > 0 for r in brief["resistances"])
+
+        # Invalidation reference must be below $12.07
+        assert brief["invalidation_level"] is not None
+        assert brief["invalidation_level"]["price"] < 12.07
+
+        # Daily price delta must remain exact against yesterday's $20.33 close
+        assert quote["previous_close"] == pytest.approx(20.33, abs=1e-4)
+        assert quote["change"] == pytest.approx(12.07 - 20.33, abs=1e-4)
+        assert quote["change_pct"] == pytest.approx(-40.63, abs=0.02)
+
+        # Cached candle list and objects must NOT be mutated
+        assert len(hist.candles) == orig_len
+        assert (
+            hist.candles[-1].timestamp,
+            hist.candles[-1].open,
+            hist.candles[-1].high,
+            hist.candles[-1].low,
+            hist.candles[-1].close,
+            hist.candles[-1].volume,
+        ) == orig_last_snapshot
+
+    def test_same_day_stale_candle_is_replaced_without_mutating_original(self):
+        today = date(2026, 6, 15)
+        yesterday = date(2026, 6, 12)
+        c1 = Candle(
+            timestamp=datetime(yesterday.year, yesterday.month, yesterday.day, 16, 0),
+            open=19.8,
+            high=20.4,
+            low=19.6,
+            close=20.33,
+            volume=1_200_000,
+        )
+        c2 = Candle(
+            timestamp=datetime(today.year, today.month, today.day, 16, 0),
+            open=20.1,
+            high=20.5,
+            low=19.9,
+            close=20.33,
+            volume=400_000,
+        )
+        original = [c1, c2]
+
+        # Downside intraday move updates close and low, preserves high/open/volume
+        down = reconcile_candles_with_live_price(original, 12.07, today_et=today)
+        assert len(down) == 2
+        assert down[-1] is not c2
+        assert down[-1].close == pytest.approx(12.07)
+        assert down[-1].low == pytest.approx(12.07)
+        assert down[-1].high == pytest.approx(20.5)
+        assert down[-1].open == pytest.approx(20.1)
+        assert down[-1].volume == 400_000
+
+        # Upside intraday move updates close and high, preserves low
+        up = reconcile_candles_with_live_price(original, 22.80, today_et=today)
+        assert len(up) == 2
+        assert up[-1].close == pytest.approx(22.80)
+        assert up[-1].high == pytest.approx(22.80)
+        assert up[-1].low == pytest.approx(19.9)
+
+        # Original list and Candle object remain completely untouched
+        assert len(original) == 2
+        assert original[-1] is c2
+        assert c2.close == pytest.approx(20.33)
+        assert c2.high == pytest.approx(20.5)
+        assert c2.low == pytest.approx(19.9)
+
+    def test_reconcile_appends_in_progress_candle_for_prior_day_and_handles_edge_inputs(self):
+        today = date(2026, 6, 15)
+        yesterday = date(2026, 6, 12)
+        c1 = Candle(
+            timestamp=datetime(yesterday.year, yesterday.month, yesterday.day, 16, 0),
+            open=20.0,
+            high=20.6,
+            low=19.9,
+            close=20.33,
+            volume=1_000_000,
+        )
+        original = [c1]
+
+        reconciled = reconcile_candles_with_live_price(original, 12.07, today_et=today)
+        assert len(reconciled) == 2
+        assert reconciled[0] is c1
+        assert reconciled[-1].timestamp.date() == today
+        assert reconciled[-1].open == pytest.approx(12.07)
+        assert reconciled[-1].high == pytest.approx(12.07)
+        assert reconciled[-1].low == pytest.approx(12.07)
+        assert reconciled[-1].close == pytest.approx(12.07)
+        assert reconciled[-1].volume == 0
+        assert len(original) == 1
+
+        # Edge inputs: None, NaN, <=0, or matching close -> unmutated shallow copy
+        for bad_price in (None, float("nan"), float("inf"), 0.0, -5.0, 20.33):
+            out = reconcile_candles_with_live_price(original, bad_price, today_et=today)
+            assert out == original
+            assert out is not original
+        assert reconcile_candles_with_live_price([], 12.07, today_et=today) == []
+
+    def test_get_technical_setup_reconciles_with_live_quote(self):
+        from zoneinfo import ZoneInfo
+
+        today_et = datetime.now(ZoneInfo("America/New_York")).date()
+        prev_day = today_et - timedelta(days=1)
+        while prev_day.weekday() >= 5:
+            prev_day -= timedelta(days=1)
+
+        hist = _make_history_ending_on(
+            "MAAS",
+            prev_day,
+            n=260,
+            start_price=8.50,
+            end_price=20.33,
+        )
+        orig_len = len(hist.candles)
+
+        repo = MagicMock()
+        repo.market_data = MagicMock()
+        repo.news_adapter = MagicMock()
+        repo.company_lookup = MagicMock()
+        repo.get_daily_candles.return_value = hist
+        repo.get_benchmark_candles.return_value = PriceHistory(symbol="SPY", candles=[])
+        repo.get_quote.return_value = {
+            "status": "ok",
+            "data": {"price": 12.07, "currency": "USD", "name": "MAAS Holdings"},
+        }
+
+        with (
+            patch("services.stock_service.StockAnalysisUseCase"),
+            patch("services.stock_service.YahooFinanceAdapter"),
+            patch("services.stock_service.FinnhubNewsAdapter"),
+            patch("services.stock_service.FinbertSentimentAdapter"),
+            patch("services.stock_service.YahooCompanyLookupAdapter"),
+            patch("services.stock_service.YahooFinanceScreenerAdapter"),
+        ):
+            from services.stock_service import StockAnalysisService
+
+            svc = StockAnalysisService(repository=repo)
+
+        result = svc.get_technical_setup("MAAS")
+        brief = result["technical_brief"]
+
+        assert brief["close"] == pytest.approx(12.07, abs=1e-4)
+        assert all(s["price"] < 12.07 for s in brief["supports"])
+        assert all(r["price"] > 12.07 for r in brief["resistances"])
+        assert brief["invalidation_level"] is not None
+        assert brief["invalidation_level"]["price"] < 12.07
+        assert len(hist.candles) == orig_len
+
+    def test_trailing_nan_today_candle_is_replaced_with_live_price(self):
+        from zoneinfo import ZoneInfo
+        from core.analysis.technical import analyze_technical, reconcile_candles_with_live_price
+
+        today_et = datetime.now(ZoneInfo("America/New_York")).date()
+        prev_day = today_et - timedelta(days=1)
+        hist = _make_history_ending_on(
+            "MAAS",
+            prev_day,
+            n=260,
+            start_price=8.50,
+            end_price=20.33,
+        )
+        nan_today = Candle(
+            timestamp=datetime(today_et.year, today_et.month, today_et.day, 0, 0),
+            open=float("nan"),
+            high=float("nan"),
+            low=float("nan"),
+            close=float("nan"),
+            volume=0,
+        )
+        candles = list(hist.candles) + [nan_today]
+
+        reconciled = reconcile_candles_with_live_price(candles, 12.07, today_et=today_et)
+        assert len(reconciled) == len(candles)
+        assert reconciled[-1].close == pytest.approx(12.07, abs=1e-4)
+
+        report = analyze_technical(reconciled, symbol="MAAS")
+        assert report.indicators.close == pytest.approx(12.07, abs=1e-4)
+        assert report.levels.supports
+        assert all(s.price < 12.07 for s in report.levels.supports)
+        assert all(r.price > 12.07 for r in report.levels.resistances)
+        assert report.levels.invalidation_level is not None
+        assert report.levels.invalidation_level.price < 12.07

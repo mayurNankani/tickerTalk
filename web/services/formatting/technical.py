@@ -100,6 +100,61 @@ class FormattingTechnicalMixin:
             "</span>"
         )
 
+    @classmethod
+    def _normalize_patterns(cls, raw_patterns: Any) -> List[Dict[str, Any]]:
+        """Return sanitized pattern dicts; fail open silently on missing or malformed input."""
+        if not isinstance(raw_patterns, list):
+            return []
+        cleaned: List[Dict[str, Any]] = []
+        for item in raw_patterns:
+            if not isinstance(item, dict):
+                continue
+            name = cls._clean_text(item.get("name"))
+            if not name:
+                continue
+            bias_raw = cls._clean_text(item.get("bias")).lower()
+            bias = bias_raw if bias_raw in ("bullish", "bearish", "neutral") else "neutral"
+            strength_raw = cls._clean_text(item.get("strength")).lower()
+            strength = strength_raw if strength_raw in ("emerging", "confirmed") else ""
+            detail = cls._clean_text(item.get("detail"))
+            ref_level = cls._as_finite_float(item.get("reference_level"))
+            if ref_level is not None and ref_level <= 0:
+                ref_level = None
+            cleaned.append(
+                {
+                    "name": name,
+                    "bias": bias,
+                    "strength": strength,
+                    "detail": detail,
+                    "reference_level": ref_level,
+                }
+            )
+        return cleaned
+
+    @staticmethod
+    def _format_pattern_badge(pattern: Dict[str, Any]) -> str:
+        """Render a single XSS-safe semantic pattern badge pill."""
+        name = pattern["name"]
+        bias = pattern["bias"]
+        strength = pattern["strength"]
+        detail = pattern["detail"] or name
+        bias_cls = {
+            "bullish": "is-bullish",
+            "bearish": "is-bearish",
+            "neutral": "is-neutral",
+        }.get(bias, "is-neutral")
+        emerging_html = (
+            ' <span class="tech-pattern-emerging">&middot; Emerging</span>'
+            if strength == "emerging"
+            else ""
+        )
+        return (
+            f'<span class="tech-pattern-badge {bias_cls}" '
+            f'title="{html.escape(detail, quote=True)}">'
+            f"{html.escape(name, quote=True)}{emerging_html}"
+            "</span>"
+        )
+
     def _format_technical_setup(
         self,
         technical_report: Optional[Dict[str, Any]],
@@ -167,8 +222,13 @@ class FormattingTechnicalMixin:
         sup_val, sup_sub, sup_title = _level_subtext(nearest_sup, "No nearby floor")
         res_val, res_sub, res_title = _level_subtext(nearest_res, "No nearby cap")
         inv_val, inv_sub, inv_title = _level_subtext(inv_level, "Not defined")
-        if not inv_title:
-            inv_title = "Technical structure invalidation reference"
+        sup_title = f"Nearest support — {sup_title}" if sup_title else "Nearest support"
+        res_title = f"Nearest resistance — {res_title}" if res_title else "Nearest resistance"
+        inv_title = (
+            f"Structure invalidation — {inv_title}"
+            if inv_title
+            else "Structure invalidation"
+        )
 
         exp_1d = levels.get("expected_move_1d") if isinstance(levels.get("expected_move_1d"), dict) else None
         exp_1w = levels.get("expected_move_1w") if isinstance(levels.get("expected_move_1w"), dict) else None
@@ -199,7 +259,12 @@ class FormattingTechnicalMixin:
             hi1w = self._as_finite_float(exp_1w.get("upper"))
             if lo1w is not None and hi1w is not None:
                 exp_title_parts.append(f"1W range: ${lo1w:,.2f}\u2013${hi1w:,.2f}")
-        exp_title = " \u00b7 ".join(exp_title_parts) or "Statistical ATR expected price range"
+        exp_title_detail = " \u00b7 ".join(exp_title_parts)
+        exp_title = (
+            f"Expected range (ATR) — {exp_title_detail}"
+            if exp_title_detail
+            else "Expected range (ATR)"
+        )
 
         def _tile(tile_cls: str, label: str, value: str, sub: str, title_text: str) -> str:
             title_attr = f' title="{html.escape(title_text, quote=True)}"' if title_text else ""
@@ -213,11 +278,22 @@ class FormattingTechnicalMixin:
 
         levels_grid_html = (
             '<div class="tech-levels-grid">'
-            f'{_tile("tile-support", "Nearest Support", sup_val, sup_sub, sup_title)}'
-            f'{_tile("tile-resistance", "Nearest Resistance", res_val, res_sub, res_title)}'
-            f'{_tile("tile-invalidation", "Structure Invalidation", inv_val, inv_sub, inv_title)}'
-            f'{_tile("tile-expected", "Expected Range (ATR)", exp_val, exp_sub, exp_title)}'
+            f'{_tile("tile-support", "Support", sup_val, sup_sub, sup_title)}'
+            f'{_tile("tile-resistance", "Resistance", res_val, res_sub, res_title)}'
+            f'{_tile("tile-invalidation", "Invalidation", inv_val, inv_sub, inv_title)}'
+            f'{_tile("tile-expected", "Expected Range", exp_val, exp_sub, exp_title)}'
             "</div>"
+        )
+
+        patterns = self._normalize_patterns(technical_report.get("patterns"))
+        strip_patterns = patterns[:4]
+        patterns_html = (
+            '<div class="tech-patterns-row" aria-label="Detected chart and price-action patterns">'
+            '<span class="tech-patterns-label">PATTERNS</span>'
+            f'{"".join(self._format_pattern_badge(p) for p in strip_patterns)}'
+            "</div>"
+            if strip_patterns
+            else ""
         )
 
         raw_flags = regime.get("risk_flags") if isinstance(regime.get("risk_flags"), list) else []
@@ -262,6 +338,7 @@ class FormattingTechnicalMixin:
             "</div>"
             f"{takeaway_html}"
             f"{levels_grid_html}"
+            f"{patterns_html}"
             f"{risk_html}"
             "</section>"
         )
@@ -275,6 +352,38 @@ class FormattingTechnicalMixin:
         data_notes = technical_report.get("data_notes") if isinstance(technical_report.get("data_notes"), list) else []
 
         sections: List[str] = []
+
+        patterns = self._normalize_patterns(technical_report.get("patterns"))
+        if patterns:
+            pattern_items: List[str] = []
+            for pat in patterns:
+                badge_html = self._format_pattern_badge(pat)
+                ref_val = pat["reference_level"]
+                ref_html = (
+                    f'<span class="tech-pattern-ref">Ref {html.escape(self._fmt_price_value(ref_val), quote=True)}</span>'
+                    if ref_val is not None
+                    else ""
+                )
+                detail_text = pat["detail"]
+                detail_html = (
+                    f"<p class='tech-pattern-detail-text'>{html.escape(detail_text, quote=True)}</p>"
+                    if detail_text
+                    else ""
+                )
+                pattern_items.append(
+                    "<li class='tech-pattern-detail-item'>"
+                    "<div class='tech-pattern-detail-head'>"
+                    f"{badge_html}{ref_html}"
+                    "</div>"
+                    f"{detail_html}"
+                    "</li>"
+                )
+            sections.append(
+                "<div class='tech-detail-section'>"
+                "<div class='tech-detail-heading'>Detected Patterns</div>"
+                f"<ul class='tech-patterns-detail-list'>{''.join(pattern_items)}</ul>"
+                "</div>"
+            )
 
         supports = [s for s in (levels.get("supports") or [])[:3] if isinstance(s, dict)]
         resistances = [r for r in (levels.get("resistances") or [])[:3] if isinstance(r, dict)]

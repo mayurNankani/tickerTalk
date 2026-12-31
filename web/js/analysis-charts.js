@@ -75,12 +75,27 @@ function readInitialChartData(chartDiv) {
             }
         }
         if (safeDates.length === 0) return null;
+        const smaKeys = ['sma5', 'sma14', 'sma20', 'sma50', 'sma200'];
+        let initialSeries = null;
+        if (typeof sanitizeMovingAverageArray === 'function') {
+            const collected = {};
+            let hasAny = false;
+            smaKeys.forEach(k => {
+                const arr = sanitizeMovingAverageArray(parsed[k], safeDates.length);
+                if (arr) {
+                    collected[k] = arr;
+                    hasAny = true;
+                }
+            });
+            if (hasAny) initialSeries = collected;
+        }
         return {
             period: parsed.period || chartDiv.getAttribute('data-default-period') || '1d',
             dates: safeDates,
             prices: safePrices,
             volumes: rawVols ? safeVolumes : [],
-            levels: sanitizeChartLevels(parsed.levels)
+            levels: sanitizeChartLevels(parsed.levels),
+            series: initialSeries
         };
     } catch (e) {
         return null;
@@ -98,17 +113,22 @@ function mountChartContainer(chartDiv) {
         const levels = initial.levels || prev.levels || null;
         const initialPeriod = initial.period || '1d';
         const initialVolumes = Array.isArray(initial.volumes) ? initial.volumes : [];
+        const selectedIndicators = prev.selectedIndicators instanceof Set
+            ? prev.selectedIndicators
+            : (typeof normalizeSelectedIndicators === 'function'
+                ? normalizeSelectedIndicators(prev.selectedIndicators)
+                : new Set(Array.isArray(prev.selectedIndicators) ? prev.selectedIndicators : []));
         chartOverlayState.set(chartId, {
             dates: initial.dates,
             prices: initial.prices,
             volumes: initialVolumes,
             period: initialPeriod,
             levels,
-            showLevels: Boolean(prev.showLevels)
+            series: initial.series || null,
+            selectedIndicators,
+            showLevels: selectedIndicators.size > 0
         });
-        if (levels) {
-            ensureLevelsToggleButton(chartDiv, levels);
-        }
+        ensureLevelsToggleButton(chartDiv, levels);
         renderChart(chartId, initial.dates, initial.prices, initialPeriod, 0, initialVolumes);
         return;
     }
@@ -141,6 +161,9 @@ window.toggleChart = async function(btn) {
         if (splitWrap && splitWrap.classList) splitWrap.classList.remove('chart-collapsed');
         btn.setAttribute('aria-expanded', 'true');
         if (btnText) btnText.textContent = 'Hide ▴';
+        if (typeof window.scrollRevealIntoView === 'function') {
+            window.scrollRevealIntoView(chartDiv, { delayMs: 60 });
+        }
         if (!chartInstances.has(chartId)) {
             const initial = readInitialChartData(chartDiv);
             if (initial) {
@@ -148,17 +171,22 @@ window.toggleChart = async function(btn) {
                 const levels = initial.levels || prev.levels || null;
                 const initialPeriod = initial.period || '1d';
                 const initialVolumes = Array.isArray(initial.volumes) ? initial.volumes : [];
+                const selectedIndicators = prev.selectedIndicators instanceof Set
+                    ? prev.selectedIndicators
+                    : (typeof normalizeSelectedIndicators === 'function'
+                        ? normalizeSelectedIndicators(prev.selectedIndicators)
+                        : new Set(Array.isArray(prev.selectedIndicators) ? prev.selectedIndicators : []));
                 chartOverlayState.set(chartId, {
                     dates: initial.dates,
                     prices: initial.prices,
                     volumes: initialVolumes,
                     period: initialPeriod,
                     levels,
-                    showLevels: Boolean(prev.showLevels)
+                    series: initial.series || null,
+                    selectedIndicators,
+                    showLevels: selectedIndicators.size > 0
                 });
-                if (levels) {
-                    ensureLevelsToggleButton(chartDiv, levels);
-                }
+                ensureLevelsToggleButton(chartDiv, levels);
                 renderChart(chartId, initial.dates, initial.prices, initialPeriod, 0, initialVolumes);
             } else {
                 const scope = (chartDiv.closest && (chartDiv.closest('.chart-section') || chartDiv.closest('.stock-card'))) || chartDiv;
@@ -208,15 +236,36 @@ async function loadChartData(chartId, ticker, period, triggeringBtn = null) {
                 const initial = readInitialChartData(containerEl);
                 if (initial && initial.levels) levels = initial.levels;
             }
+            const smaKeys = ['sma5', 'sma14', 'sma20', 'sma50', 'sma200'];
+            let smaSeries = null;
+            if (typeof sanitizeMovingAverageArray === 'function') {
+                const collected = {};
+                let hasAny = false;
+                smaKeys.forEach(k => {
+                    const arr = sanitizeMovingAverageArray(data[k], safeDates.length);
+                    if (arr) {
+                        collected[k] = arr;
+                        hasAny = true;
+                    }
+                });
+                if (hasAny) smaSeries = collected;
+            }
+            const selectedIndicators = prev.selectedIndicators instanceof Set
+                ? prev.selectedIndicators
+                : (typeof normalizeSelectedIndicators === 'function'
+                    ? normalizeSelectedIndicators(prev.selectedIndicators)
+                    : new Set(Array.isArray(prev.selectedIndicators) ? prev.selectedIndicators : []));
             chartOverlayState.set(chartId, {
                 dates: safeDates,
                 prices: safePrices,
                 volumes: safeVolumes,
                 period,
                 levels,
-                showLevels: Boolean(prev.showLevels)
+                series: smaSeries,
+                selectedIndicators,
+                showLevels: selectedIndicators.size > 0
             });
-            if (levels && containerEl) {
+            if (containerEl) {
                 ensureLevelsToggleButton(containerEl, levels);
             }
             if (loading) loading.style.display = 'none';

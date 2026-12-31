@@ -202,7 +202,7 @@ class TestCompanyDescriptionRendering:
         perf_idx = rendered.index("<div class=\"perf-bar")
         rec_idx = rendered.index("<div class='rec-section-wrap'")
 
-        assert header_idx < desc_idx < perf_idx < rec_idx
+        assert header_idx < desc_idx < rec_idx < perf_idx
         assert f"<p class='stock-company-desc' title='{desc}'>{desc}</p>" in rendered
 
     def test_fallback_and_ensure_analysis_markup_render_company_description(self):

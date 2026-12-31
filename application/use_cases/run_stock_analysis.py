@@ -21,6 +21,7 @@ from core.analysis.recommendation_engine import (
 )
 from core.analysis.technical import (
     analyze_technical,
+    reconcile_candles_with_live_price,
     resolve_sector_etf,
     to_brief_dict,
     to_legacy_technical_dict,
@@ -206,6 +207,7 @@ class StockAnalysisUseCase:
         *,
         sector: Optional[str],
         legacy_technical: Dict[str, Any],
+        live_price: Optional[float] = None,
     ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], Optional[Dict[str, Any]], List[Any]]:
         """Run pure daily technical engine with parallel benchmark/earnings fetch.
 
@@ -216,11 +218,13 @@ class StockAnalysisUseCase:
         if not source_available:
             return legacy_technical, None, None, []
 
+        reconciled_candles = reconcile_candles_with_live_price(target_candles, live_price)
+
         legacy_has_data = bool(isinstance(legacy_technical, dict) and legacy_technical.get("has_data"))
         if len(target_candles) < 50:
             if legacy_has_data or not target_candles:
                 return legacy_technical, None, None, target_candles
-            tech_report = analyze_technical(target_candles, symbol=symbol, sector=sector)
+            tech_report = analyze_technical(reconciled_candles, symbol=symbol, sector=sector)
             tech_dict = to_legacy_technical_dict(tech_report)
             brief_dict = to_brief_dict(tech_report)
             tech_dict["technical_brief"] = brief_dict
@@ -259,7 +263,7 @@ class StockAnalysisUseCase:
                     next_earnings_date = _extract_next_earnings_date(val)
 
         tech_report = analyze_technical(
-            target_candles,
+            reconciled_candles,
             symbol=symbol,
             spy_candles=spy_candles or None,
             sector_candles=sector_candles or None,
@@ -307,6 +311,7 @@ class StockAnalysisUseCase:
             symbol,
             sector=sector,
             legacy_technical=legacy_technical,
+            live_price=quote.price,
         )
 
         # Build headline component scores

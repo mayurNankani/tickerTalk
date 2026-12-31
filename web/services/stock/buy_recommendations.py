@@ -25,7 +25,11 @@ from core.analysis.buy_recommendations import (
     build_horizon_buy_recommendations,
     build_horizon_sell_recommendations,
 )
-from core.analysis.technical import analyze_technical, to_legacy_technical_dict
+from core.analysis.technical import (
+    analyze_technical,
+    reconcile_candles_with_live_price,
+    to_legacy_technical_dict,
+)
 from services.formatting.constants import RULES_DISCLAIMER
 from utils.cache import TTLCache
 
@@ -140,8 +144,9 @@ def _evaluate_candidate(
             candles = _extract_candles(repository.market_data.get_price_history(symbol, period="2y"))
 
         if len(candles) >= 50:
+            reconciled_candles = reconcile_candles_with_live_price(candles, quote_price)
             tech_report = analyze_technical(
-                candles,
+                reconciled_candles,
                 symbol=symbol,
                 spy_candles=spy_candles or None,
                 vix_candles=vix_candles or None,

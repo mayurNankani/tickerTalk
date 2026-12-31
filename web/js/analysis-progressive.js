@@ -191,6 +191,19 @@
             + '</div>'
         )).join('');
 
+        const techLevelSkeletonsHtml = [
+            'tile-support',
+            'tile-resistance',
+            'tile-invalidation',
+            'tile-expected'
+        ].map(tileCls => (
+            `<div class="tech-level-tile ${tileCls} tech-level-tile-skeleton" aria-hidden="true">`
+            + '<span class="progressive-skeleton-bar tech-skel-label"></span>'
+            + '<span class="progressive-skeleton-bar tech-skel-value"></span>'
+            + '<span class="progressive-skeleton-bar tech-skel-sub"></span>'
+            + '</div>'
+        )).join('');
+
         const loadingDisplay = initialPayload ? 'none' : 'flex';
 
         return (
@@ -205,7 +218,18 @@
             + '<div class="stock-company-desc-skeleton" aria-hidden="true">'
             + '<span class="progressive-skeleton-bar progressive-desc-bar"></span>'
             + '</div>'
-            + '<div class="analysis-main-split">'
+            + '<div class="rec-section-wrap">'
+            + '<div class="rec-section rec-section-loading" role="status" aria-live="polite">'
+            + '<div class="rec-section-header">'
+            + '<div class="rec-section-title">Time Horizon Recommendations</div>'
+            + '<span class="progressive-loading-pill">Analyzing…</span>'
+            + '</div>'
+            + '<div class="horizon-btn-row">'
+            + horizonSkeletonRowsHtml
+            + '</div>'
+            + '</div>'
+            + '</div>'
+            + '<div class="analysis-main-split has-tech-setup">'
             + '<div class="chart-section">'
             + `<div class="perf-bar chart-header-bar ${perfClass}">`
             + `<span class="chart-delta" id="delta_${chartId}">`
@@ -224,27 +248,26 @@
             + `<div id="loading_${chartId}" class="chart-loading" style="display:${loadingDisplay};">Loading chart...</div>`
             + '</div>'
             + '</div>'
-            + '<div class="rec-section-wrap">'
-            + '<div class="rec-section rec-section-loading" role="status" aria-live="polite">'
-            + '<div class="rec-section-header">'
-            + '<div class="rec-section-title">Time Horizon Recommendations</div>'
-            + '<span class="progressive-loading-pill">Analyzing…</span>'
-            + '</div>'
-            + '<div class="horizon-btn-row">'
-            + horizonSkeletonRowsHtml
+            + '<section class="tech-setup-strip tech-setup-skeleton" aria-busy="true" aria-label="Loading technical setup">'
+            + '<div class="tech-setup-header">'
+            + '<div class="tech-setup-header-left">'
+            + '<span class="tech-setup-kicker">Technical Setup</span>'
+            + '<span class="progressive-skeleton-bar tech-skel-badge"></span>'
             + '</div>'
             + '</div>'
+            + '<div class="tech-skel-takeaway" aria-hidden="true">'
+            + '<span class="progressive-skeleton-bar progressive-body-bar"></span>'
+            + '<span class="progressive-skeleton-bar progressive-body-bar short"></span>'
             + '</div>'
+            + '<div class="tech-levels-grid">'
+            + techLevelSkeletonsHtml
+            + '</div>'
+            + '</section>'
             + '</div>'
             + '<div class="progressive-analysis-sections" aria-busy="true" role="status" aria-live="polite">'
             + '<div class="progressive-status-line">'
             + '<span class="progressive-status-dot" aria-hidden="true"></span>'
             + `<span>Analyzing fundamentals, technicals &amp; sentiment for ${escapedTicker}…</span>`
-            + '</div>'
-            + '<div class="progressive-section-skeleton" aria-hidden="true">'
-            + '<span class="progressive-skeleton-bar progressive-heading-bar"></span>'
-            + '<span class="progressive-skeleton-bar progressive-body-bar"></span>'
-            + '<span class="progressive-skeleton-bar progressive-body-bar short"></span>'
             + '</div>'
             + '<div class="progressive-tabs-skeleton" aria-hidden="true">'
             + '<span class="progressive-skeleton-bar progressive-tab-pill"></span>'
@@ -349,18 +372,49 @@
             }
         }
 
-        // 5. Replace recommendations panel inside .analysis-main-split
+        // 5. Replace Outlook ribbon (.rec-section-wrap) above .analysis-main-split & insert .horizon-panels
+        const existingRecWrap = cardEl.querySelector('.rec-section-wrap');
+        const incomingRecWrap = incomingCard.querySelector('.rec-section-wrap');
+        const incomingHorizonPanels = incomingCard.querySelector('.horizon-panels');
+        const existingHorizonPanels = cardEl.querySelector('.horizon-panels');
+        if (existingHorizonPanels) {
+            existingHorizonPanels.remove();
+        }
+        if (existingRecWrap && incomingRecWrap) {
+            existingRecWrap.replaceWith(incomingRecWrap);
+            if (incomingHorizonPanels && typeof incomingRecWrap.insertAdjacentElement === 'function') {
+                incomingRecWrap.insertAdjacentElement('afterend', incomingHorizonPanels);
+            }
+        } else if (existingRecWrap && !incomingRecWrap) {
+            existingRecWrap.remove();
+        }
+
+        // 6. Replace Technical Setup skeleton inside .analysis-main-split
         const existingSplit = cardEl.querySelector('.analysis-main-split');
         const incomingSplit = incomingCard.querySelector('.analysis-main-split');
         if (existingSplit && incomingSplit) {
-            const existingRecWrap = existingSplit.querySelector('.rec-section-wrap');
-            const incomingRecWrap = incomingSplit.querySelector('.rec-section-wrap');
-            if (existingRecWrap && incomingRecWrap) {
-                existingRecWrap.replaceWith(incomingRecWrap);
+            const existingTechStrip = existingSplit.querySelector('.tech-setup-strip');
+            const incomingTechStrip = incomingSplit.querySelector('.tech-setup-strip');
+            if (incomingTechStrip) {
+                if (existingTechStrip) {
+                    existingTechStrip.replaceWith(incomingTechStrip);
+                } else {
+                    existingSplit.appendChild(incomingTechStrip);
+                }
+                if (existingSplit.classList) {
+                    existingSplit.classList.add('has-tech-setup');
+                }
+            } else {
+                if (existingTechStrip) {
+                    existingTechStrip.remove();
+                }
+                if (existingSplit.classList) {
+                    existingSplit.classList.remove('has-tech-setup');
+                }
             }
         }
 
-        // 6. Remove progressive loading placeholders below split and append finished sections
+        // 7. Remove progressive footer skeleton and append .detail-tabs-section & remaining siblings
         const progressiveSections = cardEl.querySelector('.progressive-analysis-sections');
         if (progressiveSections) {
             progressiveSections.remove();
@@ -375,12 +429,31 @@
             }
         }
 
-        // 7. Mark hydrated
+        // 8. Mark hydrated
         if (cardEl.classList) {
             cardEl.classList.remove('is-loading-analysis');
             cardEl.classList.add('analysis-hydrated');
         }
         cardEl.removeAttribute('data-progressive-id');
+
+        // 8. Re-render chart at full crisp DPI if container width changed during hydration
+        if (existingChartDiv && existingChartDiv.id && typeof renderChart === 'function') {
+            const chartId = existingChartDiv.id;
+            const raf = typeof requestAnimationFrame === 'function'
+                ? requestAnimationFrame
+                : (fn) => setTimeout(fn, 0);
+            raf(() => {
+                const state = window.chartOverlayState && window.chartOverlayState.get(chartId);
+                const canvasEl = document.getElementById('canvas_' + chartId);
+                if (!state || !Array.isArray(state.dates) || !state.dates.length || !canvasEl) return;
+                const containerW = existingChartDiv.clientWidth ? existingChartDiv.clientWidth - 20 : 0;
+                const dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+                const logicalW = canvasEl.width / dpr;
+                if (containerW >= 200 && Math.abs(containerW - logicalW) > 4) {
+                    renderChart(chartId, state.dates, state.prices, state.period || '1d', 0, state.volumes || []);
+                }
+            });
+        }
 
         return true;
     };
@@ -404,6 +477,14 @@
                 + `<p class="progressive-notice ${toneClass}">${text}</p>`
                 + '</div>'
             );
+        }
+
+        const techSkeleton = cardEl.querySelector('.tech-setup-strip.tech-setup-skeleton');
+        if (techSkeleton) techSkeleton.remove();
+
+        const splitEl = cardEl.querySelector('.analysis-main-split');
+        if (splitEl && splitEl.classList) {
+            splitEl.classList.remove('has-tech-setup');
         }
 
         const progressiveSections = cardEl.querySelector('.progressive-analysis-sections');

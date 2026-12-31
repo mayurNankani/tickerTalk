@@ -51,6 +51,13 @@
             max-width: calc(100% - 36px);
         }
 
+        .message-body:has(.stock-card),
+        .message-body:has(.market-pulse-message) {
+            flex: 1 1 auto;
+            width: 100%;
+            min-width: 0;
+        }
+
         .message-label {
             font-size: 0.75rem;
             font-weight: 600;
@@ -85,6 +92,13 @@
 
         .message-content.agent {
             border-radius: var(--radius-sm) var(--radius-md) var(--radius-md) var(--radius-md);
+        }
+
+        .message-content.agent:has(> .stock-card:only-child) {
+            background: transparent;
+            border: none;
+            padding: 0;
+            box-shadow: none;
         }
 
         .message-content a {
@@ -301,22 +315,52 @@
         }
 
         .example-chip {
-            background: var(--surface);
-            border: 1px solid var(--border);
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            background: rgba(255, 255, 255, 0.025);
+            border: 1px solid rgba(255, 255, 255, 0.09);
             border-radius: var(--radius-full);
-            padding: 0.5rem 1.125rem;
-            font-size: 0.875rem;
+            padding: 0.48rem 1.05rem;
+            font-size: 0.86rem;
             font-family: inherit;
             color: var(--text-2);
             cursor: pointer;
-            transition: all 0.2s;
+            transition: background 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+        }
+
+        .example-chip::before {
+            content: '✦';
+            font-size: 0.72rem;
+            color: var(--accent);
+            opacity: 0.7;
+            transition: opacity 0.2s ease, transform 0.2s ease;
         }
 
         .example-chip:hover {
-            background: var(--surface-2);
-            border-color: var(--accent);
-            color: var(--accent);
+            background: rgba(20, 184, 166, 0.08);
+            border-color: rgba(20, 184, 166, 0.45);
+            color: var(--accent-light);
+            transform: translateY(-1px);
             box-shadow: var(--glow);
+        }
+
+        .example-chip:hover::before {
+            opacity: 1;
+            transform: scale(1.1);
+        }
+
+        [data-theme="light"] .example-chip {
+            background: rgba(255, 255, 255, 0.55);
+            border-color: rgba(15, 23, 42, 0.1);
+            color: var(--text-2);
+        }
+
+        [data-theme="light"] .example-chip:hover {
+            background: rgba(20, 184, 166, 0.08);
+            border-color: rgba(13, 148, 136, 0.4);
+            color: var(--accent-dark);
+            box-shadow: none;
         }
 
         /* === BOTTOM BAR === */
@@ -338,7 +382,7 @@
         }
 
         .input-container {
-            width: min(100%, 980px);
+            width: min(100%, 1260px);
             margin: 0 auto;
             display: flex;
             gap: 0.625rem;

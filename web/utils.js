@@ -276,6 +276,9 @@ function initCollapsibles() {
                         btn.textContent = 'Show more ▼';
                     } else {
                         btn.textContent = 'Show less ▲';
+                        if (typeof window.scrollRevealIntoView === 'function') {
+                            window.scrollRevealIntoView(wrapper, { delayMs: 40 });
+                        }
                     }
                 });
                 btn[handlerKey] = true;
@@ -316,4 +319,104 @@ function averageChange(items) {
     if (!items.length) return 0;
     const total = items.reduce((sum, item) => sum + (Number(item.change_percent) || 0), 0);
     return total / items.length;
+}
+
+// ===================================================================
+// Auto-Scroll Reveal Helper for Expandable/Collapsible Sections
+// ===================================================================
+
+let _scrollRevealTimer = null;
+let _scrollRevealRaf = null;
+
+function _resolveScrollRevealTarget(target) {
+    if (!target || typeof document === 'undefined') return null;
+    if (typeof target === 'string') {
+        const trimmed = target.trim();
+        if (!trimmed) return null;
+        if (trimmed.startsWith('#') || trimmed.startsWith('.') || /[\s\[>:,]/.test(trimmed)) {
+            return document.querySelector(trimmed);
+        }
+        return document.getElementById(trimmed) || document.querySelector(trimmed);
+    }
+    return typeof target.getBoundingClientRect === 'function' ? target : null;
+}
+
+/**
+ * Smoothly scrolls an expanded element into view only if its bottom extends
+ * below the viewport, while keeping its top visible below the fixed navbar.
+ *
+ * @param {Element|string} target - DOM element, CSS selector, or element ID.
+ * @param {{ delayMs?: number, topMargin?: number, bottomMargin?: number }} [options]
+ */
+function scrollRevealIntoView(target, options = {}) {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    if (_scrollRevealTimer !== null) {
+        clearTimeout(_scrollRevealTimer);
+        _scrollRevealTimer = null;
+    }
+    if (_scrollRevealRaf !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(_scrollRevealRaf);
+        _scrollRevealRaf = null;
+    }
+
+    const delayMs = typeof options.delayMs === 'number' ? options.delayMs : 40;
+    const topMargin = typeof options.topMargin === 'number' ? options.topMargin : 76;
+    const isPaperPage = Boolean(document.body && document.body.classList.contains('paper-page'));
+    const bottomMargin = typeof options.bottomMargin === 'number'
+        ? options.bottomMargin
+        : (isPaperPage ? 28 : 110);
+
+    const measureAndScroll = () => {
+        _scrollRevealRaf = null;
+        const el = _resolveScrollRevealTarget(target);
+        if (!el || (el.isConnected === false)) return;
+
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0) return;
+
+        const modalBody = typeof el.closest === 'function'
+            ? el.closest('.paper-analysis-modal-body')
+            : null;
+        if (modalBody && modalBody.scrollHeight > modalBody.clientHeight) {
+            const containerRect = modalBody.getBoundingClientRect();
+            const modalTopMargin = 12;
+            const modalBottomMargin = 20;
+            if (rect.bottom <= containerRect.bottom - modalBottomMargin) return;
+            const overflowBottom = rect.bottom - (containerRect.bottom - modalBottomMargin);
+            const maxScrollKeepingTop = Math.max(0, rect.top - (containerRect.top + modalTopMargin));
+            const delta = Math.min(overflowBottom, maxScrollKeepingTop);
+            if (delta > 4 && typeof modalBody.scrollBy === 'function') {
+                modalBody.scrollBy({ top: delta, behavior: 'smooth' });
+            }
+            return;
+        }
+
+        if (rect.bottom <= window.innerHeight - bottomMargin) return;
+        const overflowBottom = rect.bottom - (window.innerHeight - bottomMargin);
+        const maxScrollKeepingTop = Math.max(0, rect.top - topMargin);
+        const delta = Math.min(overflowBottom, maxScrollKeepingTop);
+        if (delta > 4 && typeof window.scrollBy === 'function') {
+            window.scrollBy({ top: delta, behavior: 'smooth' });
+        }
+    };
+
+    const scheduleFrame = () => {
+        _scrollRevealTimer = null;
+        if (typeof requestAnimationFrame === 'function') {
+            _scrollRevealRaf = requestAnimationFrame(measureAndScroll);
+        } else {
+            measureAndScroll();
+        }
+    };
+
+    if (delayMs > 0) {
+        _scrollRevealTimer = setTimeout(scheduleFrame, delayMs);
+    } else {
+        scheduleFrame();
+    }
+}
+
+if (typeof window !== 'undefined') {
+    window.scrollRevealIntoView = scrollRevealIntoView;
 }

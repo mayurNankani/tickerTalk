@@ -136,8 +136,15 @@ window.createPaperRenderers = function createPaperRenderers(ctx) {
                 if (evt && evt.target && typeof evt.target.closest === 'function' && evt.target.closest('button, a')) {
                     return;
                 }
-                uiState.expandedSignalSymbol = uiState.expandedSignalSymbol === sym ? null : sym;
+                const expanding = uiState.expandedSignalSymbol !== sym;
+                uiState.expandedSignalSymbol = expanding ? sym : null;
                 renderSignalsSection(getRankedSignals(runtimeState.latestDashboard));
+                if (expanding && els.paperSignals && typeof window.scrollRevealIntoView === 'function') {
+                    const expandedRowEl = els.paperSignals.querySelector('.paper-chart-row');
+                    if (expandedRowEl) {
+                        window.scrollRevealIntoView(expandedRowEl, { delayMs: 60, bottomMargin: 32 });
+                    }
+                }
             });
             cell(row, item.rank);
             cell(row, item.symbol);
@@ -229,8 +236,15 @@ window.createPaperRenderers = function createPaperRenderers(ctx) {
                 if (evt && evt.target && typeof evt.target.closest === 'function' && evt.target.closest('button, a')) {
                     return;
                 }
-                uiState.expandedWatchSymbol = uiState.expandedWatchSymbol === sym ? null : sym;
+                const expanding = uiState.expandedWatchSymbol !== sym;
+                uiState.expandedWatchSymbol = expanding ? sym : null;
                 renderWatchlistSection(runtimeState.latestDashboard?.watchlist || []);
+                if (expanding && els.paperWatchlist && typeof window.scrollRevealIntoView === 'function') {
+                    const expandedRowEl = els.paperWatchlist.querySelector('.paper-chart-row');
+                    if (expandedRowEl) {
+                        window.scrollRevealIntoView(expandedRowEl, { delayMs: 60, bottomMargin: 32 });
+                    }
+                }
             });
             cell(row, item.symbol);
             cell(row, money(item.last_price));

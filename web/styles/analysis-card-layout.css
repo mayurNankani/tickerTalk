@@ -239,10 +239,11 @@
         .badge-na         { background: rgba(100,116,139,0.15); color: #64748b; border-color: rgba(100,116,139,0.3); }
 
         .stock-card {
+            width: 100%;
             background: var(--surface);
             border: 1px solid var(--border);
             border-radius: var(--radius-lg);
-            padding: 1.25rem;
+            padding: 1rem 1.15rem;
             box-shadow: var(--shadow-md);
         }
 
@@ -250,8 +251,8 @@
             display: flex;
             align-items: center;
             gap: 0.875rem;
-            margin-bottom: 1rem;
-            padding-bottom: 0.875rem;
+            margin-bottom: 0.7rem;
+            padding-bottom: 0.65rem;
             border-bottom: 1px solid var(--border);
         }
 
@@ -413,8 +414,9 @@
 
         .perf-bar.chart-header-bar {
             margin: 0;
-            flex-wrap: wrap;
-            gap: 0.5rem 0.75rem;
+            padding: 0.55rem 0.75rem;
+            flex-wrap: nowrap;
+            gap: 0.4rem;
         }
 
         .perf-bar.positive { border-left-color: #10b981; }
@@ -423,9 +425,10 @@
         .chart-delta {
             display: inline-flex;
             align-items: center;
-            gap: 0.35rem;
-            font-size: 0.85rem;
+            gap: 0.25rem;
+            font-size: 0.8rem;
             white-space: nowrap;
+            flex-shrink: 0;
         }
 
         .chart-delta-period {
@@ -447,7 +450,15 @@
 
         .chart-header-bar .period-control {
             padding: 2px;
+            gap: 1px;
             margin-left: auto;
+            min-width: 0;
+            overflow-x: auto;
+            scrollbar-width: none;
+        }
+
+        .chart-header-bar .period-control::-webkit-scrollbar {
+            display: none;
         }
 
         .period-btn {
@@ -464,8 +475,8 @@
         }
 
         .chart-header-bar .period-btn {
-            padding: 0.25rem 0.58rem;
-            font-size: 0.74rem;
+            padding: 0.22rem 0.42rem;
+            font-size: 0.71rem;
             line-height: 1.25;
             white-space: nowrap;
         }
@@ -497,8 +508,9 @@
         }
 
         .chart-header-bar .toggle-chart-btn {
-            padding: 0.28rem 0.65rem;
-            font-size: 0.75rem;
+            padding: 0.22rem 0.5rem;
+            font-size: 0.71rem;
+            line-height: 1.25;
             white-space: nowrap;
             flex-shrink: 0;
         }
